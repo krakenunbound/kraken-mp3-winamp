@@ -250,6 +250,21 @@ public class PlayQueueTests
         q.RemoveAt(4);
         Assert.Empty(q.UpNext);
     }
+
+    [Fact]
+    public void Removing_active_track_then_adding_new_track_advances_to_new_track()
+    {
+        var q = new PlayQueue();
+        q.Add(["old.mp3"]);
+        q.Select(0);
+        q.RemoveAt(0);
+        Assert.Null(q.Current);
+        Assert.Equal(-1, q.CurrentIndex);
+
+        q.Add(["new.mp3"]);
+        Assert.Equal(0, q.Advance());
+        Assert.Equal("new.mp3", q.Current!.Path);
+    }
 }
 
 public class AppSettingsTests

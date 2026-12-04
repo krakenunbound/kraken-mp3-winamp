@@ -63,13 +63,14 @@ public sealed class PlayQueue
     /// are already in the playlist; returns the index of the first one added, or -1.</summary>
     public int Insert(int index, IEnumerable<string> paths)
     {
-        index = Math.Clamp(index, 0, _items.Count);
+        int prevCount = _items.Count;
+        index = Math.Clamp(index, 0, prevCount);
         int at = index;
         var present = new HashSet<string>(_items.Select(i => Key(i.Path)), StringComparer.OrdinalIgnoreCase);
         foreach (var p in paths)
             if (present.Add(Key(p))) _items.Insert(at++, new QueueItem(_nextId++, p));
         if (at == index) return -1;
-        if (_currentId == null && _cursor >= index) _cursor += at - index;
+        if (_currentId == null && _cursor < prevCount && index <= _cursor) _cursor += at - index;
         Changed?.Invoke(this, EventArgs.Empty);
         return index;
     }

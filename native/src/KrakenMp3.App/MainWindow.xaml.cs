@@ -116,6 +116,11 @@ public partial class MainWindow : Window
 
         Player.TrackEnded += (_, _) => Dispatcher.BeginInvoke(OnTrackEnded);
         Player.DurationChanged += (_, _) => Dispatcher.BeginInvoke(OnDurationChanged);
+        Queue.Changed += (_, _) =>
+        {
+            if (!_restoring && !_closing && Player.FilePath != null && Queue.Current == null)
+                UnloadCurrentTrack();
+        };
         // Follow Windows' default output. Windows fires several notifications per
         // switch (one per role), so wait for them to settle first.
         var deviceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
@@ -464,8 +469,42 @@ public partial class MainWindow : Window
     {
         if (Queue.Count == 0) { Open_Click(this, new RoutedEventArgs()); return; }
         if (Player.IsPlaying) Player.Pause();
-        else if (Player.CanResume) Player.Play();
-        else PlayIndex(Queue.CurrentIndex >= 0 ? Queue.CurrentIndex : 0);
+        else if (Player.CanResume && Queue.Current != null) Player.Play();
+        else
+        {
+            int next = Queue.CurrentIndex >= 0 ? Queue.CurrentIndex : Queue.Advance();
+            PlayIndex(next >= 0 ? next : 0);
+        }
+        UpdatePlayButton();
+    }
+
+    /// <summary>Stops and releases the active track when it is removed from the playlist
+    /// so Play never resumes a deleted entry and Windows releases the file lock.</summary>
+    private void UnloadCurrentTrack()
+    {
+        _waveCts?.Cancel();
+        _artRequest++;
+        Player.Unload();
+        _info = null;
+        _artData = null;
+        _adaptivePalette = null;
+        _crossfadedItemId = -1;
+        UpdateMiniArt(null);
+        Viz?.SetArtData(null);
+        SeekBar.SetPeaks(null);
+        SeekBar.Maximum = 1;
+        SeekBar.Value = 0;
+        SetTicker("Kraken MP3 · drop music here");
+        ShadeTitleText.Text = "Kraken MP3";
+        BitrateText.Text = "---";
+        RateText.Text = "--";
+        MonoText.SetResourceReference(TextBlock.ForegroundProperty, "LcdDim");
+        StereoText.SetResourceReference(TextBlock.ForegroundProperty, "LcdDim");
+        ClockText.Text = "0:00";
+        ShadeClockText.Text = "0:00";
+        Title = "Kraken MP3";
+        if (Settings.Theme == "adaptive") ApplyTheme();
+        SyncMediaMetadata();
         UpdatePlayButton();
     }
 
@@ -1250,12 +1289,8 @@ public partial class MainWindow : Window
     private void OnDrop(object sender, DragEventArgs e)
     {
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
-        var files = PlaylistModel.ExpandPaths(paths);
-        if (files.Count == 0) return;
-        bool wasIdle = !Player.IsPlaying;
-        Queue.Add(files);
-        if (wasIdle) PlayIndex(Queue.IndexOfPath(files[0]));
-        ScheduleSave();
+        OpenFromShell(paths);
+        Activate();
     }
 
     private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e)

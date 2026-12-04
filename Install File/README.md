@@ -1,11 +1,11 @@
 # Install Kraken MP3
 
-## 3.3.0 (native) — recommended
+## 3.3.1 (native) — recommended
 
 | File | Use |
 |------|-----|
-| **`Kraken MP3 Setup 3.3.0.exe`** | Normal Windows install (Start menu + desktop shortcut). Replaces Kraken MP3 2.x/3.x in place. |
-| **`Kraken MP3 3.3.0.exe`** | Portable — no installer, nothing registered. |
+| **`Kraken MP3 Setup 3.3.1.exe`** | Normal Windows install (Start menu + desktop shortcut). Replaces Kraken MP3 2.x/3.x in place. |
+| **`Kraken MP3 3.3.1.exe`** | Portable — no installer, nothing registered. |
 
 Built with `powershell -ExecutionPolicy Bypass -File native\build-release.ps1`.
 What changed: [CHANGELOG_V3.md](../CHANGELOG_V3.md).

@@ -303,6 +303,10 @@ public sealed class Player : IDisposable
         Position = TimeSpan.Zero;
     }
 
+    /// <summary>Stops playback and closes the audio stream immediately, releasing
+    /// the file handle on disk (used when the active track is removed or cleared).</summary>
+    public void Unload() => CloseOutput(cancelFades: true);
+
     /// <summary>Spectrum of what is currently audible; falls to silence when paused.</summary>
     public void GetSpectrum(byte[] output)
     {

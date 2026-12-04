@@ -1,5 +1,18 @@
 # Kraken MP3 — v3 changelog
 
+## 3.3.1 — 2026-12-04 — instant drag-to-play & clean track removal
+
+- **Drag onto player plays immediately:** dropping a song (or folder/playlist)
+  onto the main player window now stops whatever was playing, adds it to the
+  playlist (deduped), and starts playing it right away.
+- **Removing the active track unloads it cleanly:** deleting the currently
+  loaded/playing song from the playlist (or clearing the playlist) now stops
+  playback, resets the display, and immediately releases the Windows file handle
+  so you can delete unwanted files from Explorer right away — and pressing Play
+  will never resume a removed track.
+- **Fixed queue cursor after emptying:** removing the last song and adding a
+  new one now advances straight to the newly added track.
+
 ## 3.3.0 — 2026-12-03 — power-user features & multi-tone signature themes
 
 - **Jump-to-File (`J`, `Ctrl+F`, or `J` button):** classic Winamp instant
