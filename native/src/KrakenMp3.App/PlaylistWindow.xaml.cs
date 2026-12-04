@@ -39,7 +39,7 @@ public partial class PlaylistWindow : Window
         Drop += List_Drop;
         DragOver += List_DragOver;
         _timer.Tick += (_, _) => UpdateInfo();
-        Loaded += (_, _) => { _timer.Start(); UpdateInfo(); ScrollToCurrent(); };
+        Loaded += (_, _) => { _timer.Start(); UpdateInfo(); RefreshNameModeButton(); ScrollToCurrent(); };
         Closed += (_, _) =>
         {
             _timer.Stop();
@@ -324,6 +324,8 @@ public partial class PlaylistWindow : Window
         ("Reverse order", (Action)(() => { _model.Reverse(); _host.ScheduleSave(); })),
         ("Randomise order", (Action)(() => { _model.Randomize(); _host.ScheduleSave(); })),
         null!,
+        (_host.Settings.PreferFilenames ? "✓ Show filenames instead of ID3 tags" : "Show filenames instead of ID3 tags",
+            (Action)(() => _host.SetPreferFilenames(!_host.Settings.PreferFilenames))),
         ("Clear Play Next queue", (Action)(() => _model.Queue.ClearUpNext())),
         ("Save playlist… (Ctrl+S)", (Action)SavePlaylist),
         ("Load playlist (replace)…", (Action)LoadPlaylistReplace));
@@ -403,6 +405,18 @@ public partial class PlaylistWindow : Window
     {
         if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not Button) DragMove();
     }
+
+    public void RefreshNameModeButton()
+    {
+        bool files = _host.Settings.PreferFilenames;
+        NameModeButton.Content = files ? "FILE" : "TAGS";
+        NameModeButton.Tag = files ? "active" : null;
+        NameModeButton.ToolTip = files
+            ? "Showing filenames — click to switch back to ID3 tags"
+            : "Showing ID3 tags — click to show filenames instead";
+    }
+
+    private void NameMode_Click(object sender, RoutedEventArgs e) => _host.SetPreferFilenames(!_host.Settings.PreferFilenames);
 
     private void Close_Click(object sender, RoutedEventArgs e) => _host.SetPlaylistVisible(false);
 }

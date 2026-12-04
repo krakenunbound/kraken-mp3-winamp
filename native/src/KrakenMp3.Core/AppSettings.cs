@@ -70,6 +70,8 @@ public sealed class AppSettings
     public bool AudioReactiveParticles { get; set; } = true;
 
     public bool AlwaysOnTop { get; set; }
+    /// <summary>When true, display filenames instead of embedded ID3 tags (default false = ID3 tags).</summary>
+    public bool PreferFilenames { get; set; }
     /// <summary>When true, main player collapses to a compact Winamp-style Windowshade bar.</summary>
     public bool Windowshade { get; set; }
     /// <summary>Smooth crossfade duration in seconds when advancing tracks (0 = off).</summary>

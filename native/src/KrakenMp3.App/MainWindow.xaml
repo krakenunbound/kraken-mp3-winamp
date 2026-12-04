@@ -28,6 +28,7 @@
                 <MenuItem x:Name="VizFpsMenu" Header="Frame rate"/>
             </MenuItem>
             <MenuItem x:Name="FxItem" Header="Effects &amp; themes" InputGestureText="~" IsCheckable="True" Click="FxToggle_Click"/>
+            <MenuItem x:Name="PreferFilesItem" Header="Show filenames instead of ID3 tags" IsCheckable="True" Click="PreferFiles_Click"/>
             <MenuItem x:Name="ShadeItem" Header="Windowshade mini-bar" InputGestureText="Ctrl+W" IsCheckable="True" Click="ShadeToggle_Click"/>
             <MenuItem x:Name="OnTopItem" Header="Always on top" IsCheckable="True" Click="OnTop_Click"/>
             <Separator/>

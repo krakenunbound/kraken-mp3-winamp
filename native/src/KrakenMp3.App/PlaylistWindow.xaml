@@ -10,8 +10,11 @@
         <Grid DockPanel.Dock="Top" Height="18" Background="{DynamicResource TitleBg}" MouseLeftButtonDown="TitleBar_MouseDown">
             <TextBlock Text="KRAKEN PLAYLIST" HorizontalAlignment="Center" VerticalAlignment="Center"
                        FontSize="9" FontWeight="Bold" Foreground="{DynamicResource TextMid}"/>
-            <Button Style="{StaticResource TitleButton}" Content="×" ToolTip="Close" Click="Close_Click"
-                    HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0">
+                <Button x:Name="NameModeButton" Style="{StaticResource TitleButton}" Content="TAGS" MinWidth="32"
+                        ToolTip="Showing ID3 tags — click to show filenames instead" Click="NameMode_Click"/>
+                <Button Style="{StaticResource TitleButton}" Content="×" ToolTip="Close" Click="Close_Click"/>
+            </StackPanel>
         </Grid>
 
         <!-- Footer -->

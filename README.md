@@ -12,12 +12,12 @@ The source is public so the player and its installer can be inspected, built, an
 
 > **Classic v1** (single-window Kraken MP3) lives in a **separate repo**: [kraken-mp3](https://github.com/krakenunbound/kraken-mp3). See [docs/V1_VS_V2.md](docs/V1_VS_V2.md).
 
-## Download (v3.3.1)
+## Download (v3.3.2)
 
 | Asset | Link |
 |-------|------|
-| **Windows installer (recommended)** | [Kraken MP3 — Latest release](https://github.com/krakenunbound/kraken-mp3-winamp/releases/latest) (`Kraken MP3 Setup 3.3.1.exe`) |
-| **Portable .exe** | Same [Releases](https://github.com/krakenunbound/kraken-mp3-winamp/releases/latest) page (`Kraken MP3 3.3.1.exe`) |
+| **Windows installer (recommended)** | [Kraken MP3 — Latest release](https://github.com/krakenunbound/kraken-mp3-winamp/releases/latest) (`Kraken MP3 Setup 3.3.2.exe`) |
+| **Portable .exe** | Same [Releases](https://github.com/krakenunbound/kraken-mp3-winamp/releases/latest) page (`Kraken MP3 3.3.2.exe`) |
 | **Local build copy** | `Install File/` after `powershell -ExecutionPolicy Bypass -File native\build-release.ps1` |
 
 Upgrading from 2.x replaces Kraken MP3 in place (same folder and Apps entry; your file-type associations keep working and your 2.x settings folder is left untouched).

@@ -22,6 +22,32 @@ public sealed class PlaylistModel
     public PlayQueue Queue { get; }
     public ObservableCollection<PlaylistRow> Rows { get; private set; } = [];
     public TimeSpan Total { get; private set; }
+    private bool _preferFilenames;
+
+    public bool PreferFilenames
+    {
+        get => _preferFilenames;
+        set
+        {
+            if (_preferFilenames == value) return;
+            _preferFilenames = value;
+            RefreshTitles();
+        }
+    }
+
+    public string FormatTrackName(string path, TrackInfo? info = null)
+    {
+        if (_preferFilenames) return Path.GetFileNameWithoutExtension(path);
+        return (info ?? (_tags.TryGetValue(path, out var t) ? t : null))?.DisplayName
+            ?? Path.GetFileNameWithoutExtension(path);
+    }
+
+    public void RefreshTitles()
+    {
+        foreach (var row in Rows)
+            row.Title = FormatTrackName(row.Item.Path);
+        Updated?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <summary>The <see cref="Rows"/> instance was replaced (rebind it).</summary>
     public event EventHandler? RowsReplaced;
@@ -49,7 +75,7 @@ public sealed class PlaylistModel
             if (!_byId.TryGetValue(item.Id, out var row))
             {
                 row = new PlaylistRow(item);
-                if (_tags.TryGetValue(item.Path, out var t)) { row.Title = t.DisplayName; row.Duration = t.Duration; }
+                if (_tags.TryGetValue(item.Path, out var t)) { row.Title = FormatTrackName(item.Path, t); row.Duration = t.Duration; }
                 else missing.Add(item.Path);
                 _byId[item.Id] = row;
             }
@@ -148,7 +174,7 @@ public sealed class PlaylistModel
         {
             if (byPath.TryGetValue(row.Item.Path, out var t))
             {
-                row.Title = t.DisplayName;
+                row.Title = FormatTrackName(row.Item.Path, t);
                 if (row.Duration == TimeSpan.Zero || !row.IsCurrent) row.Duration = t.Duration;
             }
             total += row.Duration.Ticks;

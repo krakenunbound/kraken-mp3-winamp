@@ -215,6 +215,7 @@ public partial class MainWindow : Window
         Queue.Shuffle = s.Shuffle;
 
         Topmost = s.AlwaysOnTop;
+        Playlist.PreferFilenames = s.PreferFilenames;
         SetWindowshade(s.Windowshade, save: false, reflow: false);
         _particles.Effect = Enum.TryParse<ParticleEffect>(s.Effect, out var fx) ? fx : ParticleEffect.Bubbles;
         _particles.SetSettings(s.EffectQuantity, s.EffectSize, s.EffectSpeed);
@@ -445,7 +446,7 @@ public partial class MainWindow : Window
         _info = Playlist.GetInfo(item.Path);
         LoadArtInBackground(item.Path);
         LoadWaveformInBackground(item.Path);
-        if (row != null) row.Title = _info.DisplayName;
+        if (row != null) row.Title = Playlist.FormatTrackName(item.Path, _info);
         if (Player.Duration > TimeSpan.Zero) Playlist.SetDuration(item, Player.Duration);
         UpdateTrackDisplay();
         SyncMediaMetadata();
@@ -560,8 +561,9 @@ public partial class MainWindow : Window
         if (item == null || _info == null) return;
         int n = Queue.CurrentIndex + 1;
         var dur = Player.Duration;
-        SetTicker($"{n}. {_info.DisplayName}" + (dur > TimeSpan.Zero ? $" ({PlaylistRow.FormatTime(dur)})" : ""));
-        ShadeTitleText.Text = $"{n}. {_info.DisplayName}";
+        string display = Playlist.FormatTrackName(item.Path, _info);
+        SetTicker($"{n}. {display}" + (dur > TimeSpan.Zero ? $" ({PlaylistRow.FormatTime(dur)})" : ""));
+        ShadeTitleText.Text = $"{n}. {display}";
         BitrateText.Text = _info.BitrateKbps > 0 ? _info.BitrateKbps.ToString(CultureInfo.InvariantCulture) : "---";
         int rate = _info.SampleRate > 0 ? _info.SampleRate : Player.SourceFormat?.SampleRate ?? 0;
         RateText.Text = rate > 0 ? (rate / 1000.0).ToString(rate % 1000 == 0 ? "0" : "0.#", CultureInfo.InvariantCulture) : "--";
@@ -571,7 +573,7 @@ public partial class MainWindow : Window
         SeekBar.Maximum = Math.Max(1, dur.TotalSeconds);
         UpdatePlayButton();
         RefreshUi();
-        Title = $"{_info.DisplayName} - Kraken MP3";
+        Title = $"{display} - Kraken MP3";
     }
 
     private void RefreshUi()
@@ -615,10 +617,23 @@ public partial class MainWindow : Window
     private void SyncMediaMetadata()
     {
         if (_media == null) return;
-        string title = _info?.Title ?? _info?.DisplayName ?? "Kraken MP3";
+        var item = Queue.Current;
+        string title = item != null && Settings.PreferFilenames
+            ? Path.GetFileNameWithoutExtension(item.Path)
+            : _info?.Title ?? _info?.DisplayName ?? "Kraken MP3";
         string artist = _info?.Artist ?? "";
         string album = _info?.Album ?? "";
         _media.UpdateMetadata(title, artist, album, _artData);
+    }
+
+    public void SetPreferFilenames(bool preferFilenames)
+    {
+        Settings.PreferFilenames = preferFilenames;
+        Playlist.PreferFilenames = preferFilenames;
+        PlWindow?.RefreshNameModeButton();
+        UpdateTrackDisplay();
+        SyncMediaMetadata();
+        ScheduleSave();
     }
 
     private void UpdatePlayButton()
@@ -1324,6 +1339,7 @@ public partial class MainWindow : Window
 
     private void Jump_Click(object sender, RoutedEventArgs e) => ShowJumpDialog();
     private void ShadeToggle_Click(object sender, RoutedEventArgs e) => SetWindowshade(!Settings.Windowshade);
+    private void PreferFiles_Click(object sender, RoutedEventArgs e) => SetPreferFilenames(!Settings.PreferFilenames);
 
     private void Clock_MouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -1450,6 +1466,7 @@ public partial class MainWindow : Window
         Fill(VizBgMenu, BgItems());
         Fill(VizFpsMenu, FpsItems());
         OnTopItem.IsChecked = Topmost;
+        PreferFilesItem.IsChecked = Settings.PreferFilenames;
         ShadeItem.IsChecked = Settings.Windowshade;
         DockLockItem.IsChecked = Dock.Locked;
         FxItem.IsChecked = FxWin != null;

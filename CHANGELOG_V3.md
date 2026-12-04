@@ -1,5 +1,15 @@
 # Kraken MP3 — v3 changelog
 
+## 3.3.2 — 2026-12-04 — fixed EQ slider orientation & ID3/filename toggle
+
+- **Fixed inverted EQ sliders:** removed `IsDirectionReversed="True"` from the
+  vertical Equalizer slider template so `+12 dB` is at the top and `−12 dB` is
+  at the bottom, matching the labels and the live EQ frequency curve.
+- **One-click `TAGS` / `FILE` display toggle:** keeps ID3 tags as the default,
+  with a quick button in the Playlist title bar (plus options in Playlist `MISC`
+  and the main right-click menu) to switch to showing filenames instead — great
+  for renamed Suno/AI takes that share the same embedded ID3 title tag.
+
 ## 3.3.1 — 2026-12-04 — instant drag-to-play & clean track removal
 
 - **Drag onto player plays immediately:** dropping a song (or folder/playlist)

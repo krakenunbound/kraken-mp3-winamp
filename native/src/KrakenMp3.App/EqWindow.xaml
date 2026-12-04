@@ -27,7 +27,7 @@
                             <Border Width="4" HorizontalAlignment="Center" Background="{DynamicResource EqTrack}"
                                     BorderBrush="{DynamicResource BevelLight}" BorderThickness="1"/>
                             <Border Width="10" Height="1" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource TextLo}"/>
-                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track x:Name="PART_Track">
                                 <Track.DecreaseRepeatButton>
                                     <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Opacity="0"/>
                                 </Track.DecreaseRepeatButton>
