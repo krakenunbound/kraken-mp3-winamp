@@ -1,5 +1,13 @@
 # Kraken MP3 — v3 changelog
 
+## 3.3.3 — 2026-12-04 — dark-themed context menus
+
+- **Fully themed context menus & submenus:** replaced WPF's default Aero2
+  `ContextMenu`, `MenuItem`, and `Separator` templates with custom Kraken-themed
+  templates, eliminating the white left-side icon gutter strip and styling
+  checkmarks, shortcuts, hover highlights, and submenus to match the active
+  color theme.
+
 ## 3.3.2 — 2026-12-04 — fixed EQ slider orientation & ID3/filename toggle
 
 - **Fixed inverted EQ sliders:** removed `IsDirectionReversed="True"` from the
