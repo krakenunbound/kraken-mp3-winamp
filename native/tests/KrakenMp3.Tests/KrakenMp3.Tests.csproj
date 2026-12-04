@@ -13,5 +13,6 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="..\..\src\KrakenMp3.Core\KrakenMp3.Core.csproj" />
+    <ProjectReference Include="..\..\src\KrakenMp3.Visuals\KrakenMp3.Visuals.csproj" />
   </ItemGroup>
 </Project>

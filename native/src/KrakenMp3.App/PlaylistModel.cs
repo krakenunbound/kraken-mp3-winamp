@@ -69,6 +69,7 @@ public sealed class PlaylistModel
         {
             Rows[i].Number = i + 1;
             Rows[i].IsCurrent = i == cur;
+            Rows[i].QueueBadge = Queue.UpNextPosition(Rows[i].Item.Id);
             total += Rows[i].Duration.Ticks;
         }
         Total = TimeSpan.FromTicks(total);

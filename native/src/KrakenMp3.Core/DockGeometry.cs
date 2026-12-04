@@ -13,8 +13,8 @@ public record struct PxRect(int Left, int Top, int Right, int Bottom)
 /// </summary>
 public static class DockGeometry
 {
-    /// <summary>Gap (px) still counted as "docked".</summary>
-    public const int Touch = 1;
+    /// <summary>Gap (px) still counted as "docked" (tolerates 1–2 px DPI rounding).</summary>
+    public const int Touch = 2;
 
     /// <summary>True when two windows share an edge (and overlap along it).</summary>
     public static bool Touching(PxRect a, PxRect b)
@@ -37,10 +37,46 @@ public static class DockGeometry
         return group;
     }
 
+    /// <summary>Indices of every rect stacked directly (or transitively) under
+    /// <paramref name="start"/> along touching bottom→top edges (excluding <paramref name="start"/>).</summary>
+    public static List<int> BelowChain(IReadOnlyList<PxRect> rects, int start)
+    {
+        var queue = new List<int> { start };
+        var seen = new HashSet<int> { start };
+        for (int q = 0; q < queue.Count; q++)
+        {
+            var cur = rects[queue[q]];
+            for (int i = 0; i < rects.Count; i++)
+            {
+                if (seen.Contains(i)) continue;
+                var r = rects[i];
+                bool hOverlap = cur.Left < r.Right && r.Left < cur.Right;
+                if (hOverlap && Math.Abs(cur.Bottom - r.Top) <= Touch)
+                {
+                    seen.Add(i);
+                    queue.Add(i);
+                }
+            }
+        }
+        queue.RemoveAt(0);
+        return queue;
+    }
+
+    /// <summary>True when <paramref name="panel"/> is placed beside
+    /// <paramref name="anchor"/> rather than in the vertical column under it.</summary>
+    public static bool IsSidePlaced(PxRect anchor, PxRect panel) =>
+        panel.Right <= anchor.Left + Touch || panel.Left >= anchor.Right - Touch;
+
     /// <summary>Moves <paramref name="r"/> (size kept) by at most
     /// <paramref name="snap"/> px per axis so an edge meets a target's edge or
     /// the work area. Nearest candidate wins on each axis.</summary>
-    public static PxRect SnapMove(PxRect r, IEnumerable<PxRect> targets, PxRect workArea, int snap)
+    public static PxRect SnapMove(PxRect r, IEnumerable<PxRect> targets, PxRect workArea, int snap) =>
+        SnapGroupMove(r, r, targets, workArea, snap);
+
+    /// <summary>Snaps a moving window <paramref name="r"/> against external
+    /// <paramref name="targets"/> and snaps the whole group's bounding box
+    /// <paramref name="groupBounds"/> against <paramref name="workArea"/> edges.</summary>
+    public static PxRect SnapGroupMove(PxRect r, PxRect groupBounds, IEnumerable<PxRect> targets, PxRect workArea, int snap)
     {
         int bestDx = int.MaxValue, bestDy = int.MaxValue;
         void TryX(int from, int to) { int d = to - from; if (Math.Abs(d) <= snap && Math.Abs(d) < Math.Abs(bestDx)) bestDx = d; }
@@ -58,8 +94,8 @@ public static class DockGeometry
             if (sideBySide && (Math.Abs(r.Left - t.Right) <= snap || Math.Abs(r.Right - t.Left) <= snap))
             { TryY(r.Top, t.Top); TryY(r.Bottom, t.Bottom); }
         }
-        TryX(r.Left, workArea.Left); TryX(r.Right, workArea.Right);
-        TryY(r.Top, workArea.Top); TryY(r.Bottom, workArea.Bottom);
+        TryX(groupBounds.Left, workArea.Left); TryX(groupBounds.Right, workArea.Right);
+        TryY(groupBounds.Top, workArea.Top); TryY(groupBounds.Bottom, workArea.Bottom);
 
         return r.Offset(bestDx == int.MaxValue ? 0 : bestDx, bestDy == int.MaxValue ? 0 : bestDy);
     }

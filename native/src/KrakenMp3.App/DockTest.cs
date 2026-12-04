@@ -107,8 +107,36 @@ public sealed class DockTest(MainWindow main, string outPath)
         Check(Enumerable.Range(1, 3).All(i => after[i].Left - before[i].Left == mdx && after[i].Top - before[i].Top == mdy),
               "dragging the player moved the whole stack together");
 
-        // 2. Drag the playlist away: only it moves, and it leaves the group.
+        // 1b. With stack locked, dragging a child panel moves the whole stack too.
+        main.Dock.Locked = true;
         before = all.Select(Rect).ToArray();
+        Drag(pl, -25, 18);
+        after = all.Select(Rect).ToArray();
+        Check(Enumerable.Range(0, 4).All(i => after[i].Left - before[i].Left == -25 && after[i].Top - before[i].Top == 18),
+              "when locked, dragging the playlist moved the whole stack together");
+
+        // 1c. Hiding and re-showing EQ reflows the stack with zero gaps.
+        main.SetEqVisible(false, save: false);
+        var mainR = Rect(main);
+        var plR = Rect(pl);
+        var vizR = Rect(viz);
+        Check(plR.Top == mainR.Bottom && vizR.Top == plR.Bottom,
+              $"hiding EQ reflowed playlist & visualizer flush ({mainR.Bottom} -> {plR.Top}..{plR.Bottom} -> {vizR.Top})");
+        main.SetEqVisible(true, save: false);
+        eq = main.EqWin!;
+        all = [main, eq, pl, viz];
+        var eqR = Rect(eq);
+        plR = Rect(pl);
+        vizR = Rect(viz);
+        Check(eqR.Top == Rect(main).Bottom && plR.Top == eqR.Bottom && vizR.Top == plR.Bottom,
+              "showing EQ again reflowed the full stack flush");
+
+        // 2. Unlocked: micro-drag resists detaching; real drag peels playlist off.
+        main.Dock.Locked = false;
+        before = all.Select(Rect).ToArray();
+        Drag(pl, 5, 4);
+        Check(Rect(pl) == before[2], "small accidental drag did not detach the playlist (breakaway resistance)");
+
         Drag(pl, 260, 140);
         after = all.Select(Rect).ToArray();
         Check(after[0] == before[0] && after[1] == before[1] && after[3] == before[3], "dragging the playlist moved only the playlist");
@@ -126,16 +154,38 @@ public sealed class DockTest(MainWindow main, string outPath)
         Check(snapped.Left == target.Left && snapped.Top == target.Bottom, $"dropping near the EQ snaps flush under it ({snapped.Left},{snapped.Top} vs {target.Left},{target.Bottom})");
         Check(main.Dock.GroupOfLeader().Contains(pl), "the playlist is docked again");
 
-        // 5. And moves with the player again.
-        before = all.Select(Rect).ToArray();
-        Drag(main, 20, -12);
-        after = all.Select(Rect).ToArray();
-        // The visualizer was docked under the playlist, so it was left behind
-        // (loose) when the playlist was pulled away; the re-docked three move.
-        Check(Enumerable.Range(0, 3).All(i => after[i].Left - before[i].Left == 20 && after[i].Top - before[i].Top == -12),
-              "after re-docking, player, EQ and playlist move together again");
-        Check(after[3] == before[3], "the visualizer left loose by the detach stays put");
+        // 5. Re-dock All pulls the loose visualizer back into the flush stack too.
+        main.RedockAll();
+        Check(main.Dock.GroupOfLeader().Contains(viz) && Rect(viz).Top == Rect(pl).Bottom,
+              "RedockAll snapped the loose visualizer flush back under the playlist");
+
+        // 6. Resizing the playlist's bottom border shifts the visualizer below it flush.
+        var plPre = Rect(pl);
+        var vizPre = Rect(viz);
+        ResizeBottom(pl, plPre.Bottom - 40);
+        var plPost = Rect(pl);
+        var vizPost = Rect(viz);
+        Check(plPost.Bottom == plPre.Bottom - 40 && vizPost.Top == plPost.Bottom && vizPost.Height == vizPre.Height,
+              $"resizing playlist bottom pulled visualizer flush ({plPost.Bottom} -> {vizPost.Top})");
         _log.AppendLine("end     " + Layout());
+    }
+
+    private static void ResizeBottom(Window w, int newBottom)
+    {
+        var h = H(w);
+        var r0 = Rect(w);
+        var r = new RECTW { L = r0.Left, T = r0.Top, R = r0.Right, B = newBottom };
+        IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf<RECTW>());
+        try
+        {
+            SendMessage(h, 0x0231, IntPtr.Zero, IntPtr.Zero);           // WM_ENTERSIZEMOVE
+            Marshal.StructureToPtr(r, p, false);
+            SendMessage(h, 0x0214, new IntPtr(6 /* WMSZ_BOTTOM */), p); // WM_SIZING
+            r = Marshal.PtrToStructure<RECTW>(p);
+            SetWindowPos(h, IntPtr.Zero, r.L, r.T, r.R - r.L, r.B - r.T, 0x4 | 0x10);
+            SendMessage(h, 0x0232, IntPtr.Zero, IntPtr.Zero);           // WM_EXITSIZEMOVE
+        }
+        finally { Marshal.FreeHGlobal(p); }
     }
 
     // -------------------------------------------------------------- model
@@ -160,8 +210,8 @@ public sealed class DockTest(MainWindow main, string outPath)
         m.Randomize(); Check(InSync(), "randomise");
         var cur = q.Current;
         int removed = m.RemoveDuplicates();
-        Check(InSync() && removed >= 1 && q.Items.Select(i => i.Path.ToLowerInvariant()).Distinct().Count() == q.Count && q.Current == cur,
-              $"remove duplicates ({removed} removed, playing track kept)");
+        Check(InSync() && removed == 0 && q.Items.Select(i => i.Path.ToLowerInvariant()).Distinct().Count() == q.Count && q.Current == cur,
+              $"duplicates prevented on add ({q.Count} unique, playing track kept)");
         int missing = m.RemoveMissing(); Check(InSync() && q.Count == 0 && missing > 0, "remove missing files");
         var big = Enumerable.Range(0, 3000).Select(i => $@"C:\nope\big{i}.mp3").ToList();
         q.Add(big); Check(InSync(), "add 3000 at once");

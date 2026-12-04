@@ -44,6 +44,21 @@ public sealed class Player : IDisposable
 
     private TimeSpan? _measuredDuration;
     private CancellationTokenSource? _measureCts;
+    private readonly object _fadeLock = new();
+    private readonly List<FadingDeck> _fadingDecks = [];
+
+    private sealed class FadingDeck(WasapiOut output, IAudioSource source, System.Threading.Timer timer) : IDisposable
+    {
+        private int _disposed;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            try { timer.Dispose(); } catch (Exception) { }
+            try { output.Stop(); } catch (Exception) { }
+            try { output.Dispose(); } catch (Exception) { }
+            try { source.Dispose(); } catch (Exception) { }
+        }
+    }
 
     /// <summary>Raised on the audio thread when a track plays to its end.</summary>
     public event EventHandler? TrackEnded;
@@ -142,9 +157,55 @@ public sealed class Player : IDisposable
         for (int i = 0; i < b.Length; i++) SetEqBand(i, b[i]);
     }
 
-    public void Open(string path)
+    public void Open(string path) => OpenInternal(path, cancelFades: true);
+
+    /// <summary>Smoothly equal-power crossfades from the currently playing track
+    /// into <paramref name="path"/> over <paramref name="duration"/> using a
+    /// secondary WASAPI shared-mode fade-out deck (works across any sample rates).</summary>
+    public void CrossfadeTo(string path, TimeSpan duration)
     {
-        CloseOutput();
+        if (duration <= TimeSpan.Zero || _output == null || _source == null || _gain == null || !IsPlaying)
+        {
+            Open(path);
+            Play();
+            return;
+        }
+
+        // Detach the outgoing stream onto a self-cleaning fade-out deck.
+        var outOut = _output;
+        var outSrc = _source;
+        var outGain = _gain;
+        _output = null;
+        _source = null;
+        _eq = null;
+        _analyzer = null;
+        _gain = null;
+        _measureCts?.Cancel();
+        _measureCts = null;
+        _measuredDuration = null;
+
+        outOut.PlaybackStopped -= OnPlaybackStopped;
+        outGain.StartFadeOut(duration.TotalSeconds);
+
+        FadingDeck? deck = null;
+        var timer = new System.Threading.Timer(_ =>
+        {
+            if (deck == null) return;
+            lock (_fadeLock) _fadingDecks.Remove(deck);
+            deck.Dispose();
+        }, null, (int)Math.Ceiling(duration.TotalMilliseconds) + 250, Timeout.Infinite);
+        deck = new FadingDeck(outOut, outSrc, timer);
+        lock (_fadeLock) _fadingDecks.Add(deck);
+
+        OpenInternal(path, cancelFades: false);
+        _gain?.StartFadeIn(duration.TotalSeconds);
+        Play();
+    }
+
+    private void OpenInternal(string path, bool cancelFades)
+    {
+        if (cancelFades) CancelFades();
+        CloseOutput(cancelFades: false);
         _source = Decoders.Open(path);
         FilePath = path;
         _eq = new Equalizer(_source) { Enabled = _eqEnabled };
@@ -162,6 +223,18 @@ public sealed class Player : IDisposable
         Anchor(TimeSpan.Zero);
 
         if (Decoders.NeedsMeasuredDuration(path)) MeasureInBackground(path);
+    }
+
+    public void CancelFades()
+    {
+        List<FadingDeck> list;
+        lock (_fadeLock)
+        {
+            if (_fadingDecks.Count == 0) return;
+            list = [.. _fadingDecks];
+            _fadingDecks.Clear();
+        }
+        foreach (var d in list) d.Dispose();
     }
 
     /// <summary>A shared-mode stream on the current default playback device.</summary>
@@ -220,11 +293,12 @@ public sealed class Player : IDisposable
     }
 
     public void Play() => _output?.Play();
-    public void Pause() => _output?.Pause();
+    public void Pause() { CancelFades(); _output?.Pause(); }
 
     /// <summary>Pauses and rewinds to the start.</summary>
     public void Stop()
     {
+        CancelFades();
         _output?.Pause();
         Position = TimeSpan.Zero;
     }
@@ -306,8 +380,9 @@ public sealed class Player : IDisposable
         TrackEnded?.Invoke(this, EventArgs.Empty);
     }
 
-    private void CloseOutput()
+    private void CloseOutput(bool cancelFades = true)
     {
+        if (cancelFades) CancelFades();
         _measureCts?.Cancel();
         _measureCts = null;
         _measuredDuration = null;
@@ -351,26 +426,73 @@ internal sealed class DeviceWatcher(Player player) : NAudio.CoreAudioApi.Interfa
     public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { }
 }
 
-/// <summary>Volume plus stereo balance (the louder side stays at full level).</summary>
+/// <summary>Volume + stereo balance + sample-accurate equal-power crossfade ramp.</summary>
 internal sealed class VolumeBalanceProvider(ISampleProvider source) : ISampleProvider
 {
     private readonly int _channels = source.WaveFormat.Channels;
+    private readonly int _sampleRate = source.WaveFormat.SampleRate;
+    private int _fadeMode; // 0 = steady, 1 = fade-in, -1 = fade-out
+    private long _fadeFramesTotal;
+    private long _fadeFramesDone;
+
     public float Volume { get; set; } = 1f;
     public float Balance { get; set; }
     public WaveFormat WaveFormat => source.WaveFormat;
+
+    public void StartFadeIn(double seconds)
+    {
+        _fadeFramesTotal = Math.Max(1, (long)(seconds * _sampleRate));
+        _fadeFramesDone = 0;
+        Volatile.Write(ref _fadeMode, 1);
+    }
+
+    public void StartFadeOut(double seconds)
+    {
+        _fadeFramesTotal = Math.Max(1, (long)(seconds * _sampleRate));
+        _fadeFramesDone = 0;
+        Volatile.Write(ref _fadeMode, -1);
+    }
 
     public int Read(float[] buffer, int offset, int count)
     {
         int n = source.Read(buffer, offset, count);
         float v = Volume, b = Balance;
-        if (_channels == 2)
+        int fade = Volatile.Read(ref _fadeMode);
+
+        if (fade == 0)
         {
-            float l = v * Math.Min(1f, 1f - b), r = v * Math.Min(1f, 1f + b);
-            for (int i = offset; i + 1 < offset + n; i += 2) { buffer[i] *= l; buffer[i + 1] *= r; }
+            if (_channels == 2)
+            {
+                float l = v * Math.Min(1f, 1f - b), r = v * Math.Min(1f, 1f + b);
+                for (int i = offset; i + 1 < offset + n; i += 2) { buffer[i] *= l; buffer[i + 1] *= r; }
+            }
+            else if (v != 1f)
+            {
+                for (int i = offset; i < offset + n; i++) buffer[i] *= v;
+            }
+            return n;
         }
-        else if (v != 1f)
+
+        // Sample-accurate equal-power sine/cosine ramp per frame.
+        float lBase = _channels == 2 ? v * Math.Min(1f, 1f - b) : v;
+        float rBase = _channels == 2 ? v * Math.Min(1f, 1f + b) : v;
+        int ch = Math.Max(1, _channels);
+        for (int i = 0; i < n; i += ch)
         {
-            for (int i = offset; i < offset + n; i++) buffer[i] *= v;
+            float t = Math.Clamp((float)_fadeFramesDone / _fadeFramesTotal, 0f, 1f);
+            float fg = fade > 0 ? MathF.Sin(t * MathF.PI * 0.5f) : MathF.Cos(t * MathF.PI * 0.5f);
+            if (_fadeFramesDone < _fadeFramesTotal) _fadeFramesDone++;
+            else if (fade > 0) Volatile.Write(ref _fadeMode, 0);
+
+            if (ch == 2 && i + 1 < n)
+            {
+                buffer[offset + i] *= lBase * fg;
+                buffer[offset + i + 1] *= rBase * fg;
+            }
+            else
+            {
+                for (int c = 0; c < ch && i + c < n; c++) buffer[offset + i + c] *= v * fg;
+            }
         }
         return n;
     }

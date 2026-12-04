@@ -1,14 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>KrakenMp3.App</RootNamespace>
     <AssemblyName>Kraken MP3</AssemblyName>
     <ApplicationIcon>..\..\..\assets\icons\icon.ico</ApplicationIcon>
-    <Version>3.0.2</Version>
+    <Version>3.3.0</Version>
     <Product>Kraken MP3</Product>
     <Company>Kraken Unbound</Company>
     <Authors>The Kraken (Kraken Unbound)</Authors>

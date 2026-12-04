@@ -35,25 +35,38 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
     private DateTime _lastSave = DateTime.UtcNow;
     private readonly byte[] _miniSpectrum = new byte[SpectrumAnalyzer.BinCount];
+    private readonly AutoEqualizer _autoEq = new();
+    private readonly float[] _autoEqBands = new float[Equalizer.Frequencies.Length];
     private readonly Random _rng = new();
 
-    private bool _seeking, _restoring, _closing;
+    private bool _restoring, _closing;
     private TrackInfo? _info;
     private int _failStreak;
+    private long _crossfadedItemId = -1;
+    private CancellationTokenSource? _waveCts;
+    private MediaControls? _media;
     private VizMode _vizMode = VizMode.Bars;
     private VizBackground _vizBg = VizBackground.Normal;
-    private ArtMode _artMode = ArtMode.Off;
+    private ArtMode _artMode = ArtMode.Bounce;
+    private ArtShape _artShape = ArtShape.Rounded;
+    private ExtractedPalette? _adaptivePalette;
 
     // Themes and particle effects
     public EffectsWindow? FxWin { get; private set; }
     public ThemePreset CurrentTheme { get; private set; } = Themes.Presets[0];
     public VizMode CurrentVizMode => _vizMode;
     public ArtMode CurrentArtMode => _artMode;
+    public ArtShape CurrentArtShape => _artShape;
     private readonly ParticleSystem _particles = new();
     private ParticleOverlay? _overlay;
     private readonly System.Diagnostics.Stopwatch _fxClock = System.Diagnostics.Stopwatch.StartNew();
     private double _fxDueMs, _fxLastSec;
     private SKColor _miniLo = new(59, 158, 190), _miniHi = new(79, 200, 232);
+    private readonly float[] _miniPeaks = new float[18];
+    private readonly float[] _miniPeakHold = new float[18];
+    private readonly float[] _miniPeakVel = new float[18];
+    private double _miniLastSec;
+    private float _lastBassEnergy;
     private byte[]? _artData;
     private int _artRequest;
 
@@ -71,7 +84,16 @@ public partial class MainWindow : Window
         _settingsPath = settingsPath;
         Playlist = new PlaylistModel(Queue, Dispatcher);
         InitializeComponent();
-        Dock = new DockManager(this);
+        Dock = new DockManager(this) { Locked = settings.DockLocked };
+        Dock.LayoutChanged += OnDockLayoutChanged;
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Normal)
+            {
+                Dock.RaiseUnownedFollowers(this);
+                _overlay?.Raise(Topmost);
+            }
+        };
 
         VolumeSlider.ValueChanged += (_, e) =>
         {
@@ -89,13 +111,8 @@ public partial class MainWindow : Window
         };
         BalanceSlider.MouseDoubleClick += (_, _) => BalanceSlider.Value = 0;
 
-        SeekSlider.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler((_, _) => _seeking = true));
-        SeekSlider.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, _) =>
-        {
-            _seeking = false;
-            SeekTo(SeekSlider.Value);
-        }));
-        SeekSlider.PreviewMouseLeftButtonUp += (_, _) => { if (!_seeking) SeekTo(SeekSlider.Value); };
+        SeekBar.SeekCommitted += SeekTo;
+        ShadeBar.MouseWheel += (_, e) => VolumeSlider.Value = Math.Clamp(VolumeSlider.Value + (e.Delta > 0 ? 5 : -5), 0, 100);
 
         Player.TrackEnded += (_, _) => Dispatcher.BeginInvoke(OnTrackEnded);
         Player.DurationChanged += (_, _) => Dispatcher.BeginInvoke(OnDurationChanged);
@@ -122,17 +139,31 @@ public partial class MainWindow : Window
             _tickerClock.Start();
             _uiTimer.Start();
             // Same stacking as v2: main, EQ, playlist; then the visualizer.
-            if (Settings.EqWindow.Visible) SetEqVisible(true, save: false);
-            if (Settings.PlaylistWindow.Visible) SetPlaylistVisible(true, save: false);
-            if (Settings.Visualizer.Visible) ShowViz();
+            if (Settings.EqWindow.Visible) SetEqVisible(true, save: false, reflow: false);
+            if (Settings.PlaylistWindow.Visible) SetPlaylistVisible(true, save: false, reflow: false);
+            if (Settings.Visualizer.Visible) ShowViz(reflow: false);
             if (Settings.EffectsWindow.Visible) SetEffectsVisible(true, save: false);
-            _overlay = new ParticleOverlay(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+            var mainHwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            _overlay = new ParticleOverlay(mainHwnd);
+            _media = new MediaControls(mainHwnd);
+            _media.PlayRequested += () => Dispatcher.BeginInvoke(() => { if (!Player.IsPlaying) TogglePlay(); });
+            _media.PauseRequested += () => Dispatcher.BeginInvoke(() => { if (Player.IsPlaying) TogglePlay(); });
+            _media.StopRequested += () => Dispatcher.BeginInvoke(StopPlayback);
+            _media.NextRequested += () => Dispatcher.BeginInvoke(PlayNext);
+            _media.PreviousRequested += () => Dispatcher.BeginInvoke(PlayPrevious);
+            SyncMediaMetadata();
             HookStack(this);
+            ReflowStack(forceAll: false);
+            Dock.SyncTopmost(Topmost);
+            UpdateModeButtons();
         };
         Closing += (_, _) => { _closing = true; SaveSettings(); };
         Closed += (_, _) =>
         {
             CompositionTarget.Rendering -= OnRendering;
+            _waveCts?.Cancel();
+            _media?.Dispose();
+            _media = null;
             Viz?.Close();
             PlWindow?.Close();
             EqWin?.Close();
@@ -163,20 +194,27 @@ public partial class MainWindow : Window
         Enum.TryParse(s.VisualizerMode, out _vizMode);
         Enum.TryParse(s.VisualizerBackground, out _vizBg);
         Enum.TryParse(s.FloatArt, out _artMode);
+        if (!Enum.TryParse(s.ArtShape, out _artShape)) _artShape = ArtShape.Rounded;
 
         Queue.Repeat = s.Repeat;
+        // Duplicates in an older saved playlist are dropped here, so the saved
+        // index is mapped through the track's path.
         Queue.Add(s.Playlist);
-        if (s.PlaylistIndex >= 0 && s.PlaylistIndex < Queue.Count)
+        int resume = s.PlaylistIndex >= 0 && s.PlaylistIndex < s.Playlist.Count
+            ? Queue.IndexOfPath(s.Playlist[s.PlaylistIndex]) : -1;
+        if (resume >= 0)
         {
-            Queue.Select(s.PlaylistIndex);
-            LoadIndex(s.PlaylistIndex, play: false, startAt: s.PositionSeconds);
+            Queue.Select(resume);
+            LoadIndex(resume, play: false, startAt: s.PositionSeconds);
         }
         Queue.Shuffle = s.Shuffle;
 
         Topmost = s.AlwaysOnTop;
+        SetWindowshade(s.Windowshade, save: false, reflow: false);
         _particles.Effect = Enum.TryParse<ParticleEffect>(s.Effect, out var fx) ? fx : ParticleEffect.Bubbles;
         _particles.SetSettings(s.EffectQuantity, s.EffectSize, s.EffectSpeed);
         _particles.Opacity = s.EffectOpacity / 100f;
+        _particles.AudioReactive = s.AudioReactiveParticles;
         ApplyTheme();
         UpdateModeButtons();
         _restoring = false;
@@ -206,11 +244,14 @@ public partial class MainWindow : Window
         s.VisualizerMode = _vizMode.ToString();
         s.VisualizerBackground = _vizBg.ToString();
         s.FloatArt = _artMode.ToString();
+        s.ArtShape = _artShape.ToString();
         s.AlwaysOnTop = Topmost;
+        s.DockLocked = Dock.Locked;
         StorePlacement(this, s.Main);
         if (Viz != null) StorePlacement(Viz, s.Visualizer);
         if (PlWindow != null) StorePlacement(PlWindow, s.PlaylistWindow);
         if (EqWin != null) StorePlacement(EqWin, s.EqWindow);
+        if (FxWin != null) StorePlacement(FxWin, s.EffectsWindow);
         try { s.Save(_settingsPath); } catch (Exception) { /* next save will retry */ }
         _lastSave = DateTime.UtcNow;
     }
@@ -243,7 +284,7 @@ public partial class MainWindow : Window
 
     /// <summary>Default spot for a panel: directly under the lowest of the
     /// given windows (v2's stacked layout), left-aligned with the player.</summary>
-    private void PlaceBelow(Window w, params Window?[] above)
+    private void PlaceBelow(Window w, WindowPlacement? savedSize, params Window?[] above)
     {
         double bottom = Top + ActualHeight;
         foreach (var a in above)
@@ -251,19 +292,81 @@ public partial class MainWindow : Window
         w.WindowStartupLocation = WindowStartupLocation.Manual;
         w.Left = Left;
         w.Top = bottom;
-        w.Width = ActualWidth;
+        bool resizable = (w.SizeToContent == SizeToContent.Manual && w.ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip)
+                         || w is VisualizerWindow;
+        if (resizable && savedSize != null)
+        {
+            w.Width = !double.IsNaN(savedSize.Width) && savedSize.Width > 50 ? savedSize.Width : ActualWidth;
+            if (!double.IsNaN(savedSize.Height) && savedSize.Height > 30) w.Height = savedSize.Height;
+        }
+        else
+        {
+            w.Width = ActualWidth;
+        }
+    }
+
+    /// <summary>Snaps docked stack panels flush under the player in physical pixels
+    /// so toggling panels, resizing, or DPI rounding never leaves gaps.</summary>
+    public void ReflowStack(bool forceAll = false)
+    {
+        var list = new List<(Window, bool)>(3);
+        if (EqWin != null) list.Add((EqWin, Settings.EqWindow.Docked));
+        if (PlWindow != null) list.Add((PlWindow, Settings.PlaylistWindow.Docked));
+        if (Viz != null) list.Add((Viz, Settings.Visualizer.Docked));
+        Dock.ReflowVerticalStack(list, forceAll);
+        if (forceAll)
+        {
+            Settings.EqWindow.Docked = true;
+            Settings.PlaylistWindow.Docked = true;
+            Settings.Visualizer.Docked = true;
+        }
+        Dock.SyncTopmost(Topmost);
+        Dock.RaiseUnownedFollowers(this);
+        _overlay?.Raise(Topmost);
+        UpdateModeButtons();
+    }
+
+    public void RedockAll()
+    {
+        ReflowStack(forceAll: true);
+        ScheduleSave();
+    }
+
+    private void OnDockLayoutChanged()
+    {
+        if (EqWin != null) Settings.EqWindow.Docked = Dock.IsDockedToLeader(EqWin);
+        if (PlWindow != null) Settings.PlaylistWindow.Docked = Dock.IsDockedToLeader(PlWindow);
+        if (Viz != null)
+        {
+            bool vizDocked = Dock.IsDockedToLeader(Viz);
+            Settings.Visualizer.Docked = vizDocked;
+            if (vizDocked && Viz.Topmost != Topmost) Viz.Topmost = Topmost;
+        }
+        _overlay?.Raise(Topmost);
+        UpdateModeButtons();
+        ScheduleSave();
+    }
+
+    private bool HasDetachedStackPanel()
+    {
+        if (!IsLoaded) return false;
+        var group = Dock.GroupOfLeader();
+        static bool Detached(Window? w, IReadOnlyList<Window> g) =>
+            w is { IsLoaded: true, IsVisible: true, WindowState: WindowState.Normal } && !g.Contains(w);
+        return Detached(EqWin, group) || Detached(PlWindow, group) || Detached(Viz, group);
     }
 
     // ============================================================= playback
 
     /// <summary>Opens files from Explorer, a second launch, or drag-drop:
-    /// appends them and plays the first one.</summary>
+    /// appends the ones not already listed and plays the first file opened
+    /// (its existing entry if it was already in the playlist).</summary>
     public void OpenFromShell(IEnumerable<string> paths)
     {
         var files = PlaylistModel.ExpandPaths(paths);
         if (files.Count == 0) return;
-        int first = Queue.Add(files);
-        PlayIndex(first);
+        Queue.Add(files);
+        PlayIndex(Queue.IndexOfPath(files[0]));
         ScheduleSave();
     }
 
@@ -285,8 +388,8 @@ public partial class MainWindow : Window
         var files = PlaylistModel.ExpandPaths(paths);
         if (files.Count == 0) return;
         bool idle = Player.FilePath == null || !Player.CanResume;
-        int first = Queue.Insert(at, files);
-        if (idle && !Player.IsPlaying) PlayIndex(first);
+        Queue.Insert(at, files);
+        if (idle && !Player.IsPlaying) PlayIndex(Queue.IndexOfPath(files[0]));
         ScheduleSave();
     }
 
@@ -297,17 +400,25 @@ public partial class MainWindow : Window
         LoadIndex(index, play: true);
     }
 
-    private void LoadIndex(int index, bool play, double startAt = 0)
+    private void LoadIndex(int index, bool play, double startAt = 0, int crossfadeSeconds = 0)
     {
         if ((uint)index >= (uint)Queue.Count) return;
         var item = Queue.Items[index];
         var row = Playlist.RowFor(item);
+        _crossfadedItemId = -1;
         try
         {
-            Player.Open(item.Path);
-            if (startAt > 0) Player.Position = TimeSpan.FromSeconds(startAt);
-            if (play) Player.Play();
-            if (play) { _particles.TriggerBurst(); Viz?.TriggerBurst(); } // v2: burst on every track change
+            if (play && crossfadeSeconds > 0 && startAt <= 0)
+            {
+                Player.CrossfadeTo(item.Path, TimeSpan.FromSeconds(crossfadeSeconds));
+            }
+            else
+            {
+                Player.Open(item.Path);
+                if (startAt > 0) Player.Position = TimeSpan.FromSeconds(startAt);
+                if (play) Player.Play();
+            }
+            if (play) { _particles.TriggerBurst(); Viz?.TriggerBurst(); _autoEq.Reset(); } // v2: burst on every track change
             _failStreak = 0;
             if (row != null) row.Failed = false;
         }
@@ -315,6 +426,7 @@ public partial class MainWindow : Window
         {
             if (row != null) row.Failed = true;
             _info = null;
+            SeekBar.SetPeaks(null);
             SetTicker($"Could not open {Path.GetFileName(item.Path)}: {ex.Message}");
             UpdatePlayButton();
             // Skip unplayable files, but never loop forever.
@@ -327,11 +439,25 @@ public partial class MainWindow : Window
         }
         _info = Playlist.GetInfo(item.Path);
         LoadArtInBackground(item.Path);
+        LoadWaveformInBackground(item.Path);
         if (row != null) row.Title = _info.DisplayName;
         if (Player.Duration > TimeSpan.Zero) Playlist.SetDuration(item, Player.Duration);
         UpdateTrackDisplay();
+        SyncMediaMetadata();
         PlWindow?.ScrollToCurrent();
         ScheduleSave();
+    }
+
+    private void LoadWaveformInBackground(string path)
+    {
+        _waveCts?.Cancel();
+        var cts = _waveCts = new CancellationTokenSource();
+        SeekBar.SetPeaks(null);
+        Task.Run(() => WaveformScanner.Compute(path, 160, cts.Token), cts.Token).ContinueWith(t =>
+        {
+            if (cts.IsCancellationRequested || Player.FilePath != path) return;
+            SeekBar.SetPeaks(t.IsCompletedSuccessfully ? t.Result : null);
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     public void TogglePlay()
@@ -382,7 +508,7 @@ public partial class MainWindow : Window
 
     private void OnDurationChanged()
     {
-        SeekSlider.Maximum = Math.Max(1, Player.Duration.TotalSeconds);
+        SeekBar.Maximum = Math.Max(1, Player.Duration.TotalSeconds);
         if (Queue.Current is { } item) Playlist.SetDuration(item, Player.Duration);
         UpdateTrackDisplay();
     }
@@ -396,13 +522,14 @@ public partial class MainWindow : Window
         int n = Queue.CurrentIndex + 1;
         var dur = Player.Duration;
         SetTicker($"{n}. {_info.DisplayName}" + (dur > TimeSpan.Zero ? $" ({PlaylistRow.FormatTime(dur)})" : ""));
+        ShadeTitleText.Text = $"{n}. {_info.DisplayName}";
         BitrateText.Text = _info.BitrateKbps > 0 ? _info.BitrateKbps.ToString(CultureInfo.InvariantCulture) : "---";
         int rate = _info.SampleRate > 0 ? _info.SampleRate : Player.SourceFormat?.SampleRate ?? 0;
         RateText.Text = rate > 0 ? (rate / 1000.0).ToString(rate % 1000 == 0 ? "0" : "0.#", CultureInfo.InvariantCulture) : "--";
         int ch = _info.Channels > 0 ? _info.Channels : Player.SourceFormat?.Channels ?? 2;
         MonoText.SetResourceReference(TextBlock.ForegroundProperty, ch == 1 ? "Lcd" : "LcdDim");
         StereoText.SetResourceReference(TextBlock.ForegroundProperty, ch >= 2 ? "Lcd" : "LcdDim");
-        SeekSlider.Maximum = Math.Max(1, dur.TotalSeconds);
+        SeekBar.Maximum = Math.Max(1, dur.TotalSeconds);
         UpdatePlayButton();
         RefreshUi();
         Title = $"{_info.DisplayName} - Kraken MP3";
@@ -411,12 +538,48 @@ public partial class MainWindow : Window
     private void RefreshUi()
     {
         var pos = Player.Position;
-        if (!_seeking) SeekSlider.Value = Math.Min(SeekSlider.Maximum, pos.TotalSeconds);
+        if (!SeekBar.IsSeeking) SeekBar.Value = Math.Min(SeekBar.Maximum, pos.TotalSeconds);
         var shown = Settings.ShowRemainingTime && Player.Duration > TimeSpan.Zero ? Player.Duration - pos : pos;
         if (shown < TimeSpan.Zero) shown = TimeSpan.Zero;
-        ClockText.Text = (Settings.ShowRemainingTime ? "-" : "") + PlaylistRow.FormatTime(shown);
+        string clock = (Settings.ShowRemainingTime ? "-" : "") + PlaylistRow.FormatTime(shown);
+        ClockText.Text = clock;
+        ShadeClockText.Text = clock;
         UpdatePlayButton();
+        TickAutoEq();
+        TickCrossfade();
         if (Player.IsPlaying && (DateTime.UtcNow - _lastSave).TotalSeconds > 15) SaveSettings();
+    }
+
+    private void TickCrossfade()
+    {
+        int fadeSec = Settings.CrossfadeSeconds;
+        if (fadeSec <= 0 || !Player.IsPlaying || Queue.Repeat == RepeatMode.One) return;
+        var cur = Queue.Current;
+        if (cur == null || cur.Id == _crossfadedItemId) return;
+        double dur = Player.Duration.TotalSeconds;
+        if (dur <= fadeSec * 2 + 2) return;
+        double remaining = dur - Player.Position.TotalSeconds;
+        if (remaining > fadeSec || remaining <= 0.05) return;
+
+        _crossfadedItemId = cur.Id;
+        int next = Queue.Advance();
+        if (next >= 0) LoadIndex(next, play: true, crossfadeSeconds: fadeSec);
+    }
+
+    public void SetCrossfadeSeconds(int seconds)
+    {
+        Settings.CrossfadeSeconds = Math.Clamp(seconds, 0, 8);
+        FxWin?.Refresh();
+        ScheduleSave();
+    }
+
+    private void SyncMediaMetadata()
+    {
+        if (_media == null) return;
+        string title = _info?.Title ?? _info?.DisplayName ?? "Kraken MP3";
+        string artist = _info?.Artist ?? "";
+        string album = _info?.Album ?? "";
+        _media.UpdateMetadata(title, artist, album, _artData);
     }
 
     private void UpdatePlayButton()
@@ -424,10 +587,41 @@ public partial class MainWindow : Window
         bool playing = Player.IsPlaying;
         PlayIcon.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
         PauseIcon.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
+        ShadePlayIcon.Visibility = PlayIcon.Visibility;
+        ShadePauseIcon.Visibility = PauseIcon.Visibility;
+        _media?.SetPlaybackState(playing, Player.IsPaused);
     }
 
-    private void UpdateVolumeText() =>
-        VolText.Text = Player.Muted ? "MUTE" : $"{(int)Math.Round(VolumeSlider.Value)}%";
+    private void UpdateVolumeText()
+    {
+        string text = Player.Muted ? "MUTE" : $"{(int)Math.Round(VolumeSlider.Value)}%";
+        VolText.Text = text;
+        ShadeVolText.Text = text;
+    }
+
+    private void TickAutoEq()
+    {
+        if (!Settings.EqAuto || !Player.EqEnabled || !Player.IsPlaying) return;
+        Player.GetSpectrum(_miniSpectrum);
+        for (int i = 0; i < _autoEqBands.Length; i++) _autoEqBands[i] = Player.GetEqBand(i);
+        int rate = Player.SourceFormat?.SampleRate ?? 44100;
+        if (!_autoEq.Step(_miniSpectrum, rate, _autoEqBands, out float preamp, 0.1f)) return;
+        for (int i = 0; i < _autoEqBands.Length; i++) Player.SetEqBand(i, _autoEqBands[i]);
+        Player.SetEqPreamp(preamp);
+        EqWin?.Refresh();
+    }
+
+    public void SetEqAuto(bool on)
+    {
+        Settings.EqAuto = on;
+        if (on)
+        {
+            _autoEq.Reset();
+            Player.EqEnabled = true;
+        }
+        EqWin?.Refresh();
+        ScheduleSave();
+    }
 
     private void UpdateModeButtons()
     {
@@ -439,6 +633,14 @@ public partial class MainWindow : Window
             RepeatMode.All => "Repeat all (R)", RepeatMode.One => "Repeat one (R)", _ => "Repeat off (R)",
         };
         OnTopButton.Tag = Topmost ? "active" : null;
+        ShadeButton.Tag = Settings.Windowshade ? "active" : null;
+        LockButton.Tag = Dock.Locked ? "active" : null;
+        LockClosedIcon.Visibility = Dock.Locked ? Visibility.Visible : Visibility.Collapsed;
+        LockOpenIcon.Visibility = Dock.Locked ? Visibility.Collapsed : Visibility.Visible;
+        LockButton.ToolTip = Dock.Locked
+            ? "Stack locked — dragging any docked panel moves the whole stack (L, or Shift+drag to detach)"
+            : "Stack unlocked — drag child panels to detach (L to lock)";
+        RedockButton.Tag = HasDetachedStackPanel() ? "active" : null;
         FxButton.Tag = FxWin != null ? "active" : null;
         PlToggle.Tag = PlWindow != null ? "active" : null;
         EqToggle.Tag = EqWin != null ? "active" : null;
@@ -517,9 +719,9 @@ public partial class MainWindow : Window
     private void TickOverlay(double nowMs)
     {
         if (_overlay == null) return;
-        // The render tick runs at the display rate; draw particles at 60 fps.
-        if (nowMs + 0.5 < _fxDueMs) return;
-        _fxDueMs = nowMs - _fxDueMs > 16.7 ? nowMs + 16.7 : _fxDueMs + 16.7;
+        // Draw particles smoothly at up to 60 fps (4 ms jitter slack prevents random 60 Hz drops).
+        if (nowMs + 4.0 < _fxDueMs) return;
+        _fxDueMs = nowMs + 16.667;
 
         var bounds = _particles.IsIdle ? null : StackBounds();
         if (bounds is not { } b) { _overlay.Show(false); _fxLastSec = 0; return; }
@@ -529,7 +731,8 @@ public partial class MainWindow : Window
         _particles.Scale = (float)VisualTreeHelper.GetDpi(this).DpiScaleX;
         _particles.Resize(b.Width, b.Height);
         bool wasHidden = !_overlay.Visible;
-        _overlay.Render(b, (c, _, _) => _particles.Tick(c, dt, t));
+        float energy = Player.IsPlaying ? _lastBassEnergy : 0f;
+        _overlay.Render(b, (c, _, _) => _particles.Tick(c, dt, t, energy));
         if (wasHidden) _overlay.Raise(Topmost);
     }
 
@@ -540,7 +743,16 @@ public partial class MainWindow : Window
     private void PushVizParticles()
     {
         var s = Settings;
-        Viz?.SetParticles(_particles.Effect, s.EffectQuantity, s.EffectSize, s.EffectSpeed, s.EffectOpacity / 100f, Themes.Particles(CurrentTheme));
+        Viz?.SetParticles(_particles.Effect, s.EffectQuantity, s.EffectSize, s.EffectSpeed, s.EffectOpacity / 100f, s.AudioReactiveParticles, Themes.Particles(CurrentTheme));
+    }
+
+    public void SetAudioReactiveParticles(bool on)
+    {
+        Settings.AudioReactiveParticles = on;
+        _particles.AudioReactive = on;
+        PushVizParticles();
+        FxWin?.Refresh();
+        ScheduleSave();
     }
 
     public void SetParticleEffect(ParticleEffect fx)
@@ -591,7 +803,7 @@ public partial class MainWindow : Window
 
     private void ApplyTheme()
     {
-        CurrentTheme = Themes.Resolve(Settings.Theme, Settings.CustomBase, Settings.CustomColors);
+        CurrentTheme = Themes.Resolve(Settings.Theme, Settings.CustomBase, Settings.CustomColors, _adaptivePalette);
         Themes.Apply(CurrentTheme);
         var viz = Themes.Viz(CurrentTheme);
         Viz?.SetTheme(viz);
@@ -600,6 +812,8 @@ public partial class MainWindow : Window
         _miniLo = new SKColor(CurrentTheme.Accent.R, CurrentTheme.Accent.G, CurrentTheme.Accent.B);
         _miniHi = new SKColor(CurrentTheme.AccentBright.R, CurrentTheme.AccentBright.G, CurrentTheme.AccentBright.B);
         ClockGlow.Color = CurrentTheme.Lcd;
+        SeekBar.SetTheme(CurrentTheme);
+        EqWin?.Refresh();
         FxWin?.Refresh();
     }
 
@@ -638,31 +852,68 @@ public partial class MainWindow : Window
         var c = e.Surface.Canvas;
         c.Clear(new SKColor(2, 10, 14));
         Player.GetSpectrum(_miniSpectrum);
+        _lastBassEnergy = VisualizerRenderer.ComputeBassEnergy(_miniSpectrum);
+
+        double nowSec = _fxClock.Elapsed.TotalSeconds;
+        float dt = _miniLastSec == 0 ? 1 / 30f : (float)Math.Clamp(nowSec - _miniLastSec, 0.005, 0.1);
+        _miniLastSec = nowSec;
+
         float sx = e.Info.Width / 72f, sy = e.Info.Height / 14f;
         const int bars = 18;
+        var peakCol = new SKColor(CurrentTheme.Lcd.R, CurrentTheme.Lcd.G, CurrentTheme.Lcd.B);
         for (int b = 0; b < bars; b++)
         {
             float v = VisualizerRenderer.SampleFrequency(_miniSpectrum, b * 4 + 1.5f, 72) / 255f;
             float h = MathF.Max(0, MathF.Round(v * 14));
-            if (h <= 0) continue;
-            MiniBarPaint.Color = v > 0.8f ? _miniHi : _miniLo;
-            c.DrawRect(b * 4 * sx, (14 - h) * sy, 3 * sx, h * sy, MiniBarPaint);
+            if (h > 0)
+            {
+                MiniBarPaint.Color = v > 0.78f ? _miniHi : _miniLo;
+                c.DrawRect(b * 4 * sx, (14 - h) * sy, 3 * sx, h * sy, MiniBarPaint);
+            }
+
+            if (v >= _miniPeaks[b])
+            {
+                _miniPeaks[b] = v;
+                _miniPeakHold[b] = 0.24f;
+                _miniPeakVel[b] = 0f;
+            }
+            else if (_miniPeakHold[b] > 0f) _miniPeakHold[b] -= dt;
+            else
+            {
+                _miniPeakVel[b] += 2.2f * dt;
+                _miniPeaks[b] = MathF.Max(0f, _miniPeaks[b] - _miniPeakVel[b] * dt);
+            }
+
+            float ph = MathF.Round(_miniPeaks[b] * 14);
+            if (ph > 0)
+            {
+                MiniBarPaint.Color = peakCol;
+                c.DrawRect(b * 4 * sx, MathF.Max(0f, (14 - ph - 1) * sy), 3 * sx, MathF.Max(1f, sy), MiniBarPaint);
+            }
         }
     }
 
     // ======================================================= other windows
 
-    public void SetPlaylistVisible(bool visible, bool save = true)
+    public void SetPlaylistVisible(bool visible, bool save = true, bool reflow = true)
     {
         if (visible && PlWindow == null)
         {
             var w = new PlaylistWindow(this, Playlist) { Owner = this };
-            if (!RestorePlacement(w, Settings.PlaylistWindow)) PlaceBelow(w, EqWin);
-            w.Closed += (_, _) => { if (PlWindow == w) PlWindow = null; UpdateModeButtons(); };
+            bool useSaved = (!Settings.PlaylistWindow.Docked || !reflow) && RestorePlacement(w, Settings.PlaylistWindow);
+            if (!useSaved) PlaceBelow(w, Settings.PlaylistWindow, EqWin);
+            w.Closed += (_, _) =>
+            {
+                if (PlWindow != w) return;
+                PlWindow = null;
+                if (!_closing) ReflowStack(forceAll: false);
+                else UpdateModeButtons();
+            };
             PlWindow = w;
             HookStack(w);
             Dock.Register(w);
             w.Show();
+            if (reflow) ReflowStack(forceAll: false);
         }
         else if (!visible && PlWindow != null)
         {
@@ -674,17 +925,25 @@ public partial class MainWindow : Window
         if (save) ScheduleSave();
     }
 
-    public void SetEqVisible(bool visible, bool save = true)
+    public void SetEqVisible(bool visible, bool save = true, bool reflow = true)
     {
         if (visible && EqWin == null)
         {
             var w = new EqWindow(this, Player, Settings) { Owner = this };
-            if (!RestorePlacement(w, Settings.EqWindow)) PlaceBelow(w);
-            w.Closed += (_, _) => { if (EqWin == w) EqWin = null; UpdateModeButtons(); };
+            bool useSaved = (!Settings.EqWindow.Docked || !reflow) && RestorePlacement(w, Settings.EqWindow);
+            if (!useSaved) PlaceBelow(w, Settings.EqWindow);
+            w.Closed += (_, _) =>
+            {
+                if (EqWin != w) return;
+                EqWin = null;
+                if (!_closing) ReflowStack(forceAll: false);
+                else UpdateModeButtons();
+            };
             EqWin = w;
             HookStack(w);
             Dock.Register(w);
             w.Show();
+            if (reflow) ReflowStack(forceAll: false);
         }
         else if (!visible && EqWin != null)
         {
@@ -703,14 +962,25 @@ public partial class MainWindow : Window
         ScheduleSave();
     }
 
-    public void ShowViz()
+    public void ShowViz(bool reflow = true)
     {
         if (Viz != null) { Viz.Activate(); return; }
-        Viz = new VisualizerWindow(this, Player, _vizBg) { Mode = _vizMode, FpsCap = Settings.VisualizerFps, ArtMode = _artMode };
-        Viz.SetArtData(_artData);
-        if (!RestorePlacement(Viz, Settings.Visualizer))
+        Viz = new VisualizerWindow(this, Player, _vizBg)
         {
-            PlaceBelow(Viz, EqWin, PlWindow); // flush: docked into the stack
+            Mode = _vizMode,
+            FpsCap = Settings.VisualizerFps,
+            ArtMode = _artMode,
+            ArtShape = _artShape,
+            ArtSizePercent = Settings.ArtSizePercent,
+            AudioReactiveArt = Settings.AudioReactiveArt,
+            PeakCaps = Settings.VizPeakCaps,
+            Glow = Settings.VizGlow,
+        };
+        Viz.SetArtData(_artData);
+        bool useSaved = (!Settings.Visualizer.Docked || !reflow) && RestorePlacement(Viz, Settings.Visualizer);
+        if (!useSaved)
+        {
+            PlaceBelow(Viz, Settings.Visualizer, EqWin, PlWindow); // flush: docked into the stack
         }
         AttachViz(Viz);
         Viz.SetTheme(Themes.Viz(CurrentTheme));
@@ -718,7 +988,8 @@ public partial class MainWindow : Window
         HookStack(Viz);
         Dock.Register(Viz);
         Viz.Show();
-        UpdateModeButtons();
+        if (reflow) ReflowStack(forceAll: false);
+        else UpdateModeButtons();
     }
 
     private void AttachViz(VisualizerWindow v)
@@ -728,27 +999,97 @@ public partial class MainWindow : Window
             if (Viz != v) return; // replaced by a background change
             StorePlacement(v, Settings.Visualizer);
             Viz = null;
-            if (IsLoaded && !_closing) { Settings.Visualizer.Visible = false; UpdateModeButtons(); ScheduleSave(); }
+            if (IsLoaded && !_closing)
+            {
+                Settings.Visualizer.Visible = false;
+                ReflowStack(forceAll: false);
+                ScheduleSave();
+            }
         };
     }
 
-    /// <summary>Reads the cover for the new track off the UI thread; a newer
-    /// track change wins if two overlap.</summary>
+    /// <summary>Reads the cover for the new track off the UI thread (and extracts
+    /// its adaptive colour palette); a newer track change wins if two overlap.</summary>
     private void LoadArtInBackground(string path)
     {
         int request = ++_artRequest;
-        Task.Run(() => AlbumArt.Load(path)).ContinueWith(t =>
+        Task.Run(() =>
+        {
+            var data = AlbumArt.Load(path);
+            var pal = AdaptivePalette.FromEncoded(data);
+            return (data, pal);
+        }).ContinueWith(t =>
         {
             if (request != _artRequest) return;
-            _artData = t.IsCompletedSuccessfully ? t.Result : null;
+            var (data, pal) = t.IsCompletedSuccessfully ? t.Result : (null, null);
+            _artData = data;
+            _adaptivePalette = pal;
+            UpdateMiniArt(data);
             Viz?.SetArtData(_artData);
+            SyncMediaMetadata();
+            if (Settings.Theme == "adaptive") ApplyTheme();
         }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    private void UpdateMiniArt(byte[]? data)
+    {
+        if (data is { Length: > 0 })
+        {
+            try
+            {
+                using var ms = new MemoryStream(data);
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 96;
+                bmp.StreamSource = ms;
+                bmp.EndInit();
+                bmp.Freeze();
+                MiniArtImage.Source = bmp;
+                MiniArtPlaceholder.Visibility = Visibility.Collapsed;
+                return;
+            }
+            catch (Exception) { }
+        }
+        MiniArtImage.Source = null;
+        MiniArtPlaceholder.Visibility = Visibility.Visible;
+    }
+
+    private void MiniArt_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (Viz == null)
+        {
+            Settings.Visualizer.Visible = true;
+            ShowViz();
+            UpdateModeButtons();
+            ScheduleSave();
+        }
+        else
+        {
+            Viz.Activate();
+        }
     }
 
     public void SetVizMode(VizMode m)
     {
         _vizMode = m;
         if (Viz != null) Viz.Mode = m;
+        FxWin?.Refresh();
+        ScheduleSave();
+    }
+
+    public void SetVizPeakCaps(bool on)
+    {
+        Settings.VizPeakCaps = on;
+        if (Viz != null) Viz.PeakCaps = on;
+        FxWin?.Refresh();
+        ScheduleSave();
+    }
+
+    public void SetVizGlow(bool on)
+    {
+        Settings.VizGlow = on;
+        if (Viz != null) Viz.Glow = on;
         FxWin?.Refresh();
         ScheduleSave();
     }
@@ -761,12 +1102,51 @@ public partial class MainWindow : Window
         ScheduleSave();
     }
 
+    public void SetArtShape(ArtShape shape)
+    {
+        _artShape = shape;
+        Settings.ArtShape = shape.ToString();
+        if (Viz != null) Viz.ArtShape = shape;
+        FxWin?.Refresh();
+        ScheduleSave();
+    }
+
+    public void SetArtSizePercent(int percent)
+    {
+        int clamped = Math.Clamp(percent, 20, 75);
+        Settings.ArtSizePercent = clamped;
+        if (Viz != null) Viz.ArtSizePercent = clamped;
+        ScheduleSave();
+    }
+
+    public void SetAudioReactiveArt(bool on)
+    {
+        Settings.AudioReactiveArt = on;
+        if (Viz != null) Viz.AudioReactiveArt = on;
+        FxWin?.Refresh();
+        ScheduleSave();
+    }
+
     public void SetVizBackground(VizBackground bg)
     {
         _vizBg = bg;
         if (Viz != null)
         {
-            if (Viz.NeedsNewWindowFor(bg)) Viz.Recreate(bg, beforeClose: n => { Viz = n; AttachViz(n); Dock.Register(n); n.SetTheme(Themes.Viz(CurrentTheme)); HookStack(n); PushVizParticles(); });
+            if (Viz.NeedsNewWindowFor(bg))
+            {
+                bool wasDocked = Settings.Visualizer.Docked;
+                Viz.Recreate(bg, beforeClose: n =>
+                {
+                    Viz = n;
+                    AttachViz(n);
+                    Dock.Register(n);
+                    n.SetTheme(Themes.Viz(CurrentTheme));
+                    HookStack(n);
+                    PushVizParticles();
+                    if (wasDocked) n.Topmost = Topmost;
+                });
+                if (wasDocked) ReflowStack(forceAll: false);
+            }
             else Viz.ApplyBackground(bg);
         }
         ScheduleSave();
@@ -787,6 +1167,8 @@ public partial class MainWindow : Window
         Enum.GetValues<VizMode>().Select(m => (VisualizerRenderer.Label(m), m == _vizMode, (Action)(() => SetVizMode(m))));
     private IEnumerable<(string, bool, Action)> ArtItems() =>
         Enum.GetValues<ArtMode>().Select(a => (a.ToString(), a == _artMode, (Action)(() => SetArtMode(a))));
+    private IEnumerable<(string, bool, Action)> ArtShapeItems() =>
+        Enum.GetValues<ArtShape>().Select(s => (s.ToString(), s == _artShape, (Action)(() => SetArtShape(s))));
     private IEnumerable<(string, bool, Action)> BgItems() =>
         Enum.GetValues<VizBackground>().Select(b => (VisualizerWindow.BackgroundLabel(b), b == _vizBg, (Action)(() => SetVizBackground(b))));
     private IEnumerable<(string, bool, Action)> FpsItems() =>
@@ -803,11 +1185,12 @@ public partial class MainWindow : Window
         var menu = new ContextMenu();
         var mode = new MenuItem { Header = "Mode" }; Fill(mode, VizModeItems());
         var art = new MenuItem { Header = "Album art" }; Fill(art, ArtItems());
+        var shape = new MenuItem { Header = "Art shape" }; Fill(shape, ArtShapeItems());
         var bg = new MenuItem { Header = "Background" }; Fill(bg, BgItems());
         var fps = new MenuItem { Header = "Frame rate" }; Fill(fps, FpsItems());
         var close = new MenuItem { Header = "Close", InputGestureText = "V" };
         close.Click += (_, _) => Viz?.Close();
-        foreach (var mi in new[] { mode, art, bg, fps }) menu.Items.Add(mi);
+        foreach (var mi in new[] { mode, art, shape, bg, fps }) menu.Items.Add(mi);
         menu.Items.Add(new Separator());
         menu.Items.Add(close);
         menu.PlacementTarget = owner;
@@ -846,6 +1229,11 @@ public partial class MainWindow : Window
             case Key.V when letters && !ctrl: VizShow_Click(this, e); break;
             case Key.E when letters && !ctrl: SetEqVisible(EqWin == null); break;
             case Key.P when letters && !ctrl: SetPlaylistVisible(PlWindow == null); break;
+            case Key.L when letters && !ctrl: DockLock_Click(this, e); break;
+            case Key.J when letters && !ctrl: ShowJumpDialog(); break;
+            case Key.F when ctrl: ShowJumpDialog(); break;
+            case Key.W when ctrl: SetWindowshade(!Settings.Windowshade); break;
+            case Key.D when ctrl: RedockAll(); break;
             case Key.Oem3: SetEffectsVisible(FxWin == null); break; // ~ / ` as in v2
             default: return;
         }
@@ -865,15 +1253,42 @@ public partial class MainWindow : Window
         var files = PlaylistModel.ExpandPaths(paths);
         if (files.Count == 0) return;
         bool wasIdle = !Player.IsPlaying;
-        int first = Queue.Add(files);
-        if (wasIdle) PlayIndex(first);
+        Queue.Add(files);
+        if (wasIdle) PlayIndex(Queue.IndexOfPath(files[0]));
         ScheduleSave();
     }
 
     private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not Button) DragMove();
+        if (e.OriginalSource is Button) return;
+        if (e.ClickCount == 2)
+        {
+            SetWindowshade(!Settings.Windowshade);
+            e.Handled = true;
+            return;
+        }
+        if (e.ButtonState == MouseButtonState.Pressed) DragMove();
     }
+
+    public void SetWindowshade(bool shade, bool save = true, bool reflow = true)
+    {
+        Settings.Windowshade = shade;
+        FullBody.Visibility = shade ? Visibility.Collapsed : Visibility.Visible;
+        ShadeBar.Visibility = shade ? Visibility.Visible : Visibility.Collapsed;
+        UpdateModeButtons();
+        if (reflow && IsLoaded)
+            Dispatcher.BeginInvoke(() => ReflowStack(forceAll: false), DispatcherPriority.Loaded);
+        if (save) ScheduleSave();
+    }
+
+    public void ShowJumpDialog()
+    {
+        if (Queue.Count == 0) return;
+        new JumpWindow(this, Playlist).ShowDialog();
+    }
+
+    private void Jump_Click(object sender, RoutedEventArgs e) => ShowJumpDialog();
+    private void ShadeToggle_Click(object sender, RoutedEventArgs e) => SetWindowshade(!Settings.Windowshade);
 
     private void Clock_MouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -939,11 +1354,21 @@ public partial class MainWindow : Window
 
     private void OnTop_Click(object sender, RoutedEventArgs e)
     {
-        Topmost = !Topmost;
+        Dock.SyncTopmost(!Topmost);
         _overlay?.Raise(Topmost);
         UpdateModeButtons();
         ScheduleSave();
     }
+
+    private void DockLock_Click(object sender, RoutedEventArgs e)
+    {
+        Dock.Locked = !Dock.Locked;
+        Settings.DockLocked = Dock.Locked;
+        UpdateModeButtons();
+        ScheduleSave();
+    }
+
+    private void RedockAll_Click(object sender, RoutedEventArgs e) => RedockAll();
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
@@ -967,12 +1392,14 @@ public partial class MainWindow : Window
         EqWindowItem.IsChecked = EqWin != null;
         PlaylistItem.IsChecked = PlWindow != null;
         EqEnabledItem.IsChecked = Player.EqEnabled;
-        while (EqMenu.Items.Count > 3) EqMenu.Items.RemoveAt(3);
+        EqAutoItem.IsChecked = Settings.EqAuto;
+        while (EqMenu.Items.Count > 4) EqMenu.Items.RemoveAt(4);
         foreach (var name in EqWindow.PresetOrder)
         {
-            var mi = new MenuItem { Header = EqWindow.PresetLabel(name), IsCheckable = true, IsChecked = Settings.EqPreset == name };
+            var mi = new MenuItem { Header = EqWindow.PresetLabel(name), IsCheckable = true, IsChecked = !Settings.EqAuto && Settings.EqPreset == name };
             mi.Click += (_, _) =>
             {
+                Settings.EqAuto = false;
                 Player.ApplyEqPreset(name);
                 Player.SetEqPreamp(0);
                 Settings.EqPreset = name;
@@ -988,14 +1415,19 @@ public partial class MainWindow : Window
         Fill(VizBgMenu, BgItems());
         Fill(VizFpsMenu, FpsItems());
         OnTopItem.IsChecked = Topmost;
+        ShadeItem.IsChecked = Settings.Windowshade;
+        DockLockItem.IsChecked = Dock.Locked;
         FxItem.IsChecked = FxWin != null;
     }
 
     private void EqEnabled_Click(object sender, RoutedEventArgs e)
     {
         Player.EqEnabled = !Player.EqEnabled;
+        if (!Player.EqEnabled) Settings.EqAuto = false;
         EqChanged();
     }
+
+    private void EqAuto_Click(object sender, RoutedEventArgs e) => SetEqAuto(!Settings.EqAuto);
 
     private static void Fill(MenuItem parent, IEnumerable<(string Label, bool Checked, Action Do)> items)
     {

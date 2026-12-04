@@ -53,6 +53,42 @@ public static class Themes
         new("pink", "Rose", 330, 40, 80, C(200, 70, 130), C(255, 160, 210), C(255, 180, 210),
             C(40, 20, 30), C(24, 10, 16), C(85, 26, 55), C(53, 14, 34), C("#702a50"), C("#0f0508"), C(20, 6, 12),
             C("#ff82be"), C("#80284a"), C("#eb64a0"), C("#f8dae8"), C("#b87a98"), C("#783a58"), C(38, 17, 26), C("#3c1a2a"), C(26, 8, 16), C(34, 12, 22)),
+
+        // --- Multi-tone & signature gradient themes ---
+        // Classic 98: Winamp gunmetal steel chassis, phosphor green LCD, green → gold → red spectrum!
+        new("classic98", "Classic 98", 120, -118, 92, C(46, 204, 102), C(255, 232, 92), C(110, 245, 150),
+            C(36, 40, 48), C(18, 20, 26), C(56, 68, 92), C(30, 36, 50), C("#5a667c"), C("#0e1015"), C(4, 10, 6),
+            C("#00ff66"), C("#105a2c"), C("#60ff94"), C("#e4eef4"), C("#94a4b8"), C("#525e70"), C(32, 36, 44), C("#3c4454"), C(16, 19, 24), C(22, 26, 33)),
+
+        // Synthwave: midnight indigo chassis, hot neon magenta accent, electric cyan LCD, cyan → violet → hot pink spectrum!
+        new("synthwave", "Synthwave", 185, 145, 92, C(255, 46, 151), C(0, 240, 255), C(255, 120, 210),
+            C(22, 12, 38), C(12, 6, 22), C(66, 20, 96), C(34, 10, 58), C("#6a2c91"), C("#080312"), C(8, 4, 18),
+            C("#00f0ff"), C("#1a5872"), C("#ff5eb2"), C("#f4e4ff"), C("#b48cd8"), C("#65428a"), C(26, 14, 46), C("#3a1b64"), C(12, 6, 24), C(18, 10, 34)),
+
+        // Abyssal Biolume: pitch-black deep-ocean trench, bioluminescent aqua-mint → deep electric cobalt!
+        new("biolume", "Biolume", 158, 92, 90, C(0, 229, 184), C(126, 255, 234), C(90, 220, 255),
+            C(8, 15, 22), C(4, 8, 13), C(10, 44, 54), C(6, 22, 32), C("#185464"), C("#02060a"), C(2, 8, 12),
+            C("#6effe4"), C("#0c5850"), C("#2affd2"), C("#daf8f4"), C("#6eaab0"), C("#2c5a64"), C(8, 18, 26), C("#102c3a"), C(4, 10, 16), C(7, 15, 22)),
+
+        // Sunset Gold: warm espresso-plum chassis, molten coral accent, champagne gold LCD, rose → coral → gold sweep!
+        new("sunset", "Sunset", 332, 76, 90, C(255, 107, 61), C(255, 209, 102), C(255, 154, 130),
+            C(30, 20, 26), C(18, 11, 16), C(76, 32, 46), C(44, 18, 28), C("#783a4a"), C("#0d060a"), C(14, 7, 10),
+            C("#ffd166"), C("#7a5520"), C("#ff8a5b"), C("#faeae0"), C("#c29288"), C("#744a4c"), C(34, 21, 28), C("#4a2936"), C(18, 11, 16), C(25, 16, 22)),
+
+        // Cyber Acid: matte carbon obsidian, radioactive lime → electric cyan!
+        new("acid", "Cyber Acid", 78, 108, 94, C(168, 240, 0), C(68, 255, 210), C(190, 255, 90),
+            C(14, 18, 16), C(8, 11, 10), C(32, 48, 20), C(16, 26, 12), C("#446624"), C("#050806"), C(5, 9, 6),
+            C("#c6ff2e"), C("#436410"), C("#d8ff66"), C("#e8f6df"), C("#8ca67c"), C("#465a3c"), C(16, 22, 18), C("#243420"), C(8, 12, 10), C(12, 17, 14)),
+
+        // Aurora: arctic night slate, emerald → cyan → electric violet northern lights!
+        new("aurora", "Aurora", 145, 155, 86, C(50, 232, 159), C(168, 132, 255), C(120, 240, 220),
+            C(13, 20, 34), C(7, 12, 22), C(20, 48, 66), C(14, 24, 48), C("#2b5670"), C("#050912"), C(5, 10, 18),
+            C("#5affc8"), C("#165e54"), C("#9480ff"), C("#e0eefc"), C("#7ca2c0"), C("#3c5674"), C(14, 22, 36), C("#1c324a"), C(8, 14, 24), C(12, 20, 32)),
+
+        // Prism: sleek obsidian dark chrome with full 320° rainbow visualizer spectrum!
+        new("prism", "Prism", 0, 320, 88, C(102, 204, 255), C(255, 180, 255), C(180, 230, 255),
+            C(18, 20, 28), C(10, 11, 16), C(36, 40, 58), C(20, 22, 34), C("#464d6a"), C("#07080c"), C(8, 9, 14),
+            C("#8ce8ff"), C("#305c72"), C("#c89cff"), C("#eef2fa"), C("#949eb8"), C("#4f5870"), C(20, 22, 32), C("#2c3046"), C(11, 12, 18), C(16, 18, 26)),
     ];
 
     /// <summary>Colours a user can override in the Custom palette (v2 CUSTOM_COLOR_KEYS
@@ -66,9 +102,51 @@ public static class Themes
 
     public static ThemePreset Get(string id) => Presets.FirstOrDefault(p => p.Id == id) ?? Presets[0];
 
-    /// <summary>The preset that applies after custom overrides (same as base when none).</summary>
-    public static ThemePreset Resolve(string themeId, string customBase, IReadOnlyDictionary<string, string>? custom)
+    /// <summary>Builds a full dark-hardware ThemePreset tinted by extracted album-art colours.</summary>
+    public static ThemePreset FromAdaptive(ExtractedPalette? pal)
     {
+        if (pal is not { } p) return Presets[0] with { Id = "adaptive", Name = "Album Art" };
+        static Color Hsl(float h, float s, float l)
+        {
+            var sk = SKColor.FromHsl((h % 360f + 360f) % 360f, Math.Clamp(s, 0f, 100f), Math.Clamp(l, 0f, 100f));
+            return Color.FromRgb(sk.Red, sk.Green, sk.Blue);
+        }
+        float h = p.Hue;
+        float bgSat = Math.Min(p.Saturation * 0.45f, 38f);
+        float hiSat = Math.Clamp(p.Saturation, 45f, 88f);
+        var acc = Color.FromRgb(p.Accent.Red, p.Accent.Green, p.Accent.Blue);
+        var accBright = Color.FromRgb(p.AccentBright.Red, p.AccentBright.Green, p.AccentBright.Blue);
+        var lcd = Color.FromRgb(p.Lcd.Red, p.Lcd.Green, p.Lcd.Blue);
+
+        return new ThemePreset(
+            "adaptive", "Album Art",
+            h, 38f, hiSat,
+            acc,
+            Hsl(h + 12f, Math.Min(95f, hiSat + 10f), 74f),
+            Hsl(h + 18f, Math.Min(95f, hiSat + 5f), 78f),
+            Hsl(h, bgSat, 12f),      // PanelBg
+            Hsl(h, bgSat, 7f),       // PanelBgDark
+            Hsl(h, bgSat + 16f, 22f),// TitleTop
+            Hsl(h, bgSat + 14f, 13f),// TitleBottom
+            Hsl(h, bgSat + 12f, 27f),// BevelLight
+            Hsl(h, bgSat, 4f),       // BevelDark
+            Hsl(h, bgSat + 8f, 5f),  // LcdBg
+            lcd,                     // Lcd
+            Hsl(h, hiSat * 0.7f, 27f),// LcdDim
+            accBright,               // AccentBright
+            Hsl(h, Math.Min(35f, bgSat), 91f), // TextHi
+            Hsl(h, Math.Min(35f, bgSat), 62f), // TextMid
+            Hsl(h, Math.Min(30f, bgSat), 36f), // TextLo
+            Hsl(h, bgSat, 11f),      // BtnBg
+            Hsl(h, bgSat + 8f, 17f), // BtnHover
+            Hsl(h, bgSat, 7f),       // PlRowOdd
+            Hsl(h, bgSat, 10f));     // PlRowEven
+    }
+
+    /// <summary>The preset that applies after custom overrides (same as base when none).</summary>
+    public static ThemePreset Resolve(string themeId, string customBase, IReadOnlyDictionary<string, string>? custom, ExtractedPalette? adaptive = null)
+    {
+        if (themeId == "adaptive") return FromAdaptive(adaptive);
         if (themeId != "custom") return Get(themeId);
         var p = Get(customBase);
         if (custom == null) return p;

@@ -2,7 +2,7 @@ namespace KrakenMp3.Core;
 
 public enum RepeatMode { Off, All, One }
 
-/// <summary>One playlist entry. The id makes duplicate files distinct.</summary>
+/// <summary>One playlist entry (each file appears at most once).</summary>
 public sealed record QueueItem(long Id, string Path);
 
 /// <summary>
@@ -25,6 +25,7 @@ public sealed class PlayQueue
     private readonly List<long> _history = [];
     private int _historyPos = -1;
     private readonly HashSet<long> _played = [];
+    private readonly List<long> _upNext = [];
     private bool _shuffle;
 
     public PlayQueue(Random? rng = null) => _rng = rng ?? new Random();
@@ -33,6 +34,7 @@ public sealed class PlayQueue
     public event EventHandler? Changed;
 
     public IReadOnlyList<QueueItem> Items => _items;
+    public IReadOnlyList<long> UpNext => _upNext;
     public int Count => _items.Count;
     public RepeatMode Repeat { get; set; }
 
@@ -52,14 +54,20 @@ public sealed class PlayQueue
 
     // ----------------------------------------------------------------- editing
 
-    /// <summary>Appends paths; returns the index of the first one added, or -1.</summary>
+    /// <summary>Appends paths; returns the index of the first one added, or -1.
+    /// Files already in the playlist (or repeated in <paramref name="paths"/>)
+    /// are skipped.</summary>
     public int Add(IEnumerable<string> paths) => Insert(_items.Count, paths);
 
+    /// <summary>Inserts paths at <paramref name="index"/>, skipping files that
+    /// are already in the playlist; returns the index of the first one added, or -1.</summary>
     public int Insert(int index, IEnumerable<string> paths)
     {
         index = Math.Clamp(index, 0, _items.Count);
         int at = index;
-        foreach (var p in paths) _items.Insert(at++, new QueueItem(_nextId++, p));
+        var present = new HashSet<string>(_items.Select(i => Key(i.Path)), StringComparer.OrdinalIgnoreCase);
+        foreach (var p in paths)
+            if (present.Add(Key(p))) _items.Insert(at++, new QueueItem(_nextId++, p));
         if (at == index) return -1;
         if (_currentId == null && _cursor >= index) _cursor += at - index;
         Changed?.Invoke(this, EventArgs.Empty);
@@ -75,6 +83,7 @@ public sealed class PlayQueue
         if (item.Id == _currentId) { _currentId = null; _cursor = index; }
         else if (_currentId == null && _cursor > index) _cursor--;
         _played.Remove(item.Id);
+        _upNext.RemoveAll(id => id == item.Id);
         for (int i = _history.Count - 1; i >= 0; i--)
         {
             if (_history[i] != item.Id) continue;
@@ -117,6 +126,57 @@ public sealed class PlayQueue
         _history.Clear();
         _historyPos = -1;
         _played.Clear();
+        _upNext.Clear();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    // --------------------------------------------------------- priority queue
+
+    /// <summary>1-based position in the "Play Next" queue, or 0 if not queued.</summary>
+    public int UpNextPosition(long id)
+    {
+        int i = _upNext.IndexOf(id);
+        return i >= 0 ? i + 1 : 0;
+    }
+
+    /// <summary>Queues an item to play next (FIFO, works even with Shuffle on).</summary>
+    public void EnqueueNext(int index)
+    {
+        if ((uint)index >= (uint)_items.Count) return;
+        long id = _items[index].Id;
+        if (!_upNext.Contains(id)) _upNext.Add(id);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Toggles an item in the "Play Next" queue.</summary>
+    public bool ToggleEnqueue(int index)
+    {
+        if ((uint)index >= (uint)_items.Count) return false;
+        long id = _items[index].Id;
+        bool added;
+        if (_upNext.Remove(id)) added = false;
+        else { _upNext.Add(id); added = true; }
+        Changed?.Invoke(this, EventArgs.Empty);
+        return added;
+    }
+
+    /// <summary>Queues several items in order.</summary>
+    public void EnqueueNext(IEnumerable<int> indices)
+    {
+        bool changed = false;
+        foreach (int index in indices)
+        {
+            if ((uint)index >= (uint)_items.Count) continue;
+            long id = _items[index].Id;
+            if (!_upNext.Contains(id)) { _upNext.Add(id); changed = true; }
+        }
+        if (changed) Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ClearUpNext()
+    {
+        if (_upNext.Count == 0) return;
+        _upNext.Clear();
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -163,6 +223,21 @@ public sealed class PlayQueue
     private int Forward(bool userInitiated)
     {
         if (_items.Count == 0) return -1;
+
+        // "Play Next" priority queue takes precedence over both sequential and shuffle.
+        while (_upNext.Count > 0)
+        {
+            long nextId = _upNext[0];
+            _upNext.RemoveAt(0);
+            int idx = IndexOf(nextId);
+            if (idx >= 0)
+            {
+                Record(nextId);
+                SetCurrent(nextId);
+                return CurrentIndex;
+            }
+        }
+
         if (_shuffle) return ShuffleForward(allowWrap: userInitiated || Repeat == RepeatMode.All);
 
         int next;
@@ -227,6 +302,22 @@ public sealed class PlayQueue
     {
         _currentId = id;
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Index of the entry for this file (same file regardless of case
+    /// or slash direction), or -1.</summary>
+    public int IndexOfPath(string path)
+    {
+        var key = Key(path);
+        for (int i = 0; i < _items.Count; i++)
+            if (string.Equals(Key(_items[i].Path), key, StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    private static string Key(string path)
+    {
+        try { path = System.IO.Path.GetFullPath(path); } catch { /* keep as given */ }
+        return path.Replace('/', '\\').TrimEnd('\\');
     }
 
     private int IndexOf(long id)

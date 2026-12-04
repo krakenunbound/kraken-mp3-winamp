@@ -124,16 +124,32 @@ public class PlayQueueTests
     }
 
     [Fact]
-    public void Duplicate_files_are_distinct_entries()
+    public void Same_file_is_never_added_twice()
+    {
+        var q = new PlayQueue(new Random(5));
+        Assert.Equal(0, q.Add([@"C:\Music\a.mp3", @"C:\Music\a.mp3", @"C:\Music\b.mp3"]));
+        Assert.Equal(2, q.Count);
+
+        // Adding the same folder again (any case or slash style) adds nothing.
+        Assert.Equal(-1, q.Add([@"c:\music\A.MP3", "C:/Music/b.mp3"]));
+        Assert.Equal(2, q.Count);
+
+        // A mix adds only the new file, at the requested spot.
+        Assert.Equal(1, q.Insert(1, [@"C:\Music\b.mp3", @"C:\Music\c.mp3"]));
+        Assert.Equal([@"C:\Music\a.mp3", @"C:\Music\c.mp3", @"C:\Music\b.mp3"], q.Items.Select(i => i.Path));
+        Assert.Equal(2, q.IndexOfPath(@"c:/music/B.mp3"));
+        Assert.Equal(-1, q.IndexOfPath(@"C:\Music\d.mp3"));
+    }
+
+    [Fact]
+    public void Shuffle_never_repeats_a_file_listed_twice_in_the_input()
     {
         var q = new PlayQueue(new Random(5));
         q.Add(["a.mp3", "a.mp3", "b.mp3"]);
         q.Select(0);
         q.Shuffle = true;
-        var ids = new HashSet<long> { q.Current!.Id };
-        ids.Add(q.Items[q.Advance()].Id);
-        ids.Add(q.Items[q.Advance()].Id);
-        Assert.Equal(3, ids.Count);
+        Assert.Equal(1, q.Advance());
+        Assert.Equal(-1, q.Advance()); // both heard, repeat off: stop
     }
 
     [Fact]
@@ -202,6 +218,37 @@ public class PlayQueueTests
         Assert.Equal(-1, q.Previous());
         Assert.Equal(-1, q.Advance());
         Assert.Null(q.Current);
+    }
+
+    [Fact]
+    public void Play_next_queue_plays_in_fifo_order_even_with_shuffle_on()
+    {
+        var q = Make(8, seed: 42, shuffle: true);
+        q.Select(0);
+        q.EnqueueNext(5);
+        q.EnqueueNext(2);
+        Assert.Equal(1, q.UpNextPosition(q.Items[5].Id));
+        Assert.Equal(2, q.UpNextPosition(q.Items[2].Id));
+
+        Assert.Equal(5, q.Advance());
+        Assert.Equal(0, q.UpNextPosition(q.Items[5].Id));
+        Assert.Equal(1, q.UpNextPosition(q.Items[2].Id));
+        Assert.Equal(2, q.Advance());
+        Assert.Empty(q.UpNext);
+    }
+
+    [Fact]
+    public void Toggle_enqueue_adds_then_removes_and_delete_cleans_up_next()
+    {
+        var q = Make(5);
+        Assert.True(q.ToggleEnqueue(3));
+        Assert.Equal(1, q.UpNextPosition(q.Items[3].Id));
+        Assert.False(q.ToggleEnqueue(3));
+        Assert.Equal(0, q.UpNextPosition(q.Items[3].Id));
+
+        q.EnqueueNext(4);
+        q.RemoveAt(4);
+        Assert.Empty(q.UpNext);
     }
 }
 

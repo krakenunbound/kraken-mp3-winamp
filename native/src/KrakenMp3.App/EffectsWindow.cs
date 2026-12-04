@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -11,25 +10,27 @@ using KrakenMp3.Visuals;
 namespace KrakenMp3.App;
 
 /// <summary>
-/// "EFFECTS &amp; VISUALIZERS" — same sections as v2's effects window:
-/// particle effect + quantity/size/speed, visualizer mode, floating album art,
-/// colour themes, custom colours, and the Windows default-apps shortcut.
+/// "EFFECTS &amp; VISUALIZERS": particle effects + settings + audio-reactive toggle,
+/// visualizer modes + Peak Caps / Glow toggles, bouncing/floating album art
+/// controls (mode, shape, size %, beat pulse), colour themes + Adaptive Album-Art
+/// theme + custom colours, and the Windows default-apps shortcut.
 /// </summary>
 public sealed class EffectsWindow : Window
 {
     private readonly MainWindow _host;
     private readonly List<(Button B, Func<bool> Active)> _toggles = [];
     private readonly StackPanel _customRows = new();
-    private Slider? _qty, _size, _speed, _opacity;
-    private TextBlock? _qtyVal, _sizeVal, _speedVal, _opacityVal;
+    private Slider? _qty, _size, _speed, _opacity, _artSize;
+    private TextBlock? _qtyVal, _sizeVal, _speedVal, _opacityVal, _artSizeVal;
     private bool _syncing;
 
     public EffectsWindow(MainWindow host)
     {
         _host = host;
         Title = "Kraken Effects";
-        Width = 300;
+        Width = 316;
         SizeToContent = SizeToContent.Height;
+        MaxHeight = Math.Max(480, SystemParameters.WorkArea.Height - 60);
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
@@ -40,10 +41,19 @@ public sealed class EffectsWindow : Window
         BorderThickness = new Thickness(1);
         PreviewKeyDown += (_, e) => { if (e.OriginalSource is not TextBox) _host.HandleKey(e, inList: false); };
 
-        var root = new StackPanel();
-        root.Children.Add(TitleBar());
+        var root = new DockPanel();
+        var titleBar = TitleBar();
+        DockPanel.SetDock(titleBar, Dock.Top);
+        root.Children.Add(titleBar);
+
         var body = new StackPanel { Margin = new Thickness(8, 4, 8, 8) };
-        root.Children.Add(body);
+        var scroller = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = body,
+        };
+        root.Children.Add(scroller);
         Content = root;
 
         Section(body, "Particle Effects");
@@ -51,24 +61,56 @@ public sealed class EffectsWindow : Window
             (ParticleSystem.Label(fx), (Action)(() => _host.SetParticleEffect(fx)), (Func<bool>)(() => _host.Settings.Effect == fx.ToString())))));
 
         Section(body, "Particle Settings");
-        body.Children.Add(SliderRow("Quantity", 5, 100, out _qty, out _qtyVal));
-        body.Children.Add(SliderRow("Size", 1, 20, out _size, out _sizeVal));
-        body.Children.Add(SliderRow("Speed", 1, 100, out _speed, out _speedVal));
-        body.Children.Add(SliderRow("Opacity %", 10, 300, out _opacity, out _opacityVal));
-        body.Children.Add(Hint("On a green, magenta, black or transparent visualizer background the particles are also drawn inside the visualizer, solid, so OBS captures them and the key keeps them. Raise Opacity to make faint effects stronger."));
+        body.Children.Add(SliderRow("Quantity", 5, 100, out _qty, out _qtyVal, OnParticleSliderChanged));
+        body.Children.Add(SliderRow("Size", 1, 20, out _size, out _sizeVal, OnParticleSliderChanged));
+        body.Children.Add(SliderRow("Speed", 1, 100, out _speed, out _speedVal, OnParticleSliderChanged));
+        body.Children.Add(SliderRow("Opacity %", 10, 300, out _opacity, out _opacityVal, OnParticleSliderChanged));
+        body.Children.Add(Buttons([
+            ("Beat Reactive", (Action)(() => _host.SetAudioReactiveParticles(!_host.Settings.AudioReactiveParticles)), (Func<bool>)(() => _host.Settings.AudioReactiveParticles)),
+        ]));
+        body.Children.Add(Hint("On green, magenta, black or transparent visualizer backgrounds particles are drawn solid inside the visualizer so OBS captures them cleanly."));
 
         Section(body, "Audio Visualizers");
         body.Children.Add(Buttons(Enum.GetValues<VizMode>().Select(m =>
             (VisualizerRenderer.Label(m), (Action)(() => _host.SetVizMode(m)), (Func<bool>)(() => _host.CurrentVizMode == m)))));
+        body.Children.Add(Buttons([
+            ("Peak Caps", (Action)(() => _host.SetVizPeakCaps(!_host.Settings.VizPeakCaps)), (Func<bool>)(() => _host.Settings.VizPeakCaps)),
+            ("Glow", (Action)(() => _host.SetVizGlow(!_host.Settings.VizGlow)), (Func<bool>)(() => _host.Settings.VizGlow)),
+        ]));
 
         Section(body, "Floating Album Art");
         body.Children.Add(Buttons(Enum.GetValues<ArtMode>().Select(a =>
             (a.ToString(), (Action)(() => _host.SetArtMode(a)), (Func<bool>)(() => _host.CurrentArtMode == a)))));
+        body.Children.Add(Buttons(Enum.GetValues<ArtShape>().Select(sh =>
+            (sh.ToString(), (Action)(() => _host.SetArtShape(sh)), (Func<bool>)(() => _host.CurrentArtShape == sh)))));
+        body.Children.Add(SliderRow("Art Size %", 20, 75, out _artSize, out _artSizeVal, () =>
+        {
+            if (!_syncing && _artSize != null) _host.SetArtSizePercent((int)_artSize.Value);
+        }));
+        body.Children.Add(Buttons([
+            ("Beat Pulse", (Action)(() => _host.SetAudioReactiveArt(!_host.Settings.AudioReactiveArt)), (Func<bool>)(() => _host.Settings.AudioReactiveArt)),
+        ]));
+        body.Children.Add(Hint("Bounce drifts diagonally like a classic DVD logo with a gentle upright tilt and sparks on corner hits. Scales automatically to fit any visualizer size."));
 
-        Section(body, "Color Themes");
-        body.Children.Add(Buttons(Themes.Presets.Select(p =>
+        Section(body, "Playback & Crossfade");
+        body.Children.Add(Buttons(new[] { 0, 2, 3, 4, 6 }.Select(sec =>
+            (sec == 0 ? "Off" : $"{sec}s fade", (Action)(() => _host.SetCrossfadeSeconds(sec)), (Func<bool>)(() => _host.Settings.CrossfadeSeconds == sec)))));
+        body.Children.Add(Hint("Equal-power crossfade blends the last few seconds of each track smoothly into the next."));
+
+        Section(body, "Signature & Multi-Tone Themes");
+        var signatureIds = new HashSet<string> { "classic98", "synthwave", "biolume", "sunset", "acid", "aurora", "prism" };
+        body.Children.Add(Buttons(Themes.Presets.Where(p => signatureIds.Contains(p.Id)).Select(p =>
             (p.Name, (Action)(() => _host.SetTheme(p.Id)), (Func<bool>)(() => _host.Settings.Theme == p.Id)))));
-        body.Children.Add(Buttons([("★ Custom palette", (Action)(() => _host.SetTheme("custom")), (Func<bool>)(() => _host.Settings.Theme == "custom"))]));
+        body.Children.Add(Buttons([
+            ("✦ Album Art (Adaptive)", (Action)(() => _host.SetTheme("adaptive")), (Func<bool>)(() => _host.Settings.Theme == "adaptive")),
+        ]));
+
+        Section(body, "Classic Solid Themes");
+        body.Children.Add(Buttons(Themes.Presets.Where(p => !signatureIds.Contains(p.Id)).Select(p =>
+            (p.Name, (Action)(() => _host.SetTheme(p.Id)), (Func<bool>)(() => _host.Settings.Theme == p.Id)))));
+        body.Children.Add(Buttons([
+            ("★ Custom palette", (Action)(() => _host.SetTheme("custom")), (Func<bool>)(() => _host.Settings.Theme == "custom")),
+        ]));
 
         Section(body, "Customize Colors");
         body.Children.Add(Hint("Click a swatch to pick a colour, or type #rrggbb and press Enter. Changes switch to the Custom palette, built on the theme you had."));
@@ -89,6 +131,12 @@ public sealed class EffectsWindow : Window
         Refresh();
     }
 
+    private void OnParticleSliderChanged()
+    {
+        if (!_syncing && _opacity != null)
+            _host.SetParticleSettings((int)_qty!.Value, (int)_size!.Value, (int)_speed!.Value, (int)_opacity.Value);
+    }
+
     /// <summary>Pulls the current state into the controls.</summary>
     public void Refresh()
     {
@@ -98,6 +146,7 @@ public sealed class EffectsWindow : Window
         _size!.Value = s.EffectSize; _sizeVal!.Text = s.EffectSize.ToString();
         _speed!.Value = s.EffectSpeed; _speedVal!.Text = s.EffectSpeed.ToString();
         _opacity!.Value = s.EffectOpacity; _opacityVal!.Text = s.EffectOpacity.ToString();
+        _artSize!.Value = s.ArtSizePercent; _artSizeVal!.Text = s.ArtSizePercent.ToString();
         foreach (var (b, active) in _toggles) b.Tag = active() ? "active" : null;
         BuildCustomRows();
         _syncing = false;
@@ -126,17 +175,17 @@ public sealed class EffectsWindow : Window
 
     private static TextBlock Hint(string text)
     {
-        var t = new TextBlock { Text = text, FontSize = 9.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(1, 0, 0, 4) };
+        var t = new TextBlock { Text = text, FontSize = 9.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(1, 2, 0, 4) };
         t.SetResourceReference(TextBlock.ForegroundProperty, "TextMid");
         return t;
     }
 
     private WrapPanel Buttons(IEnumerable<(string Label, Action Do, Func<bool> Active)> items)
     {
-        var wrap = new WrapPanel();
+        var wrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 2) };
         foreach (var (label, act, active) in items)
         {
-            var b = new Button { Content = label, MinWidth = 52 };
+            var b = new Button { Content = label, MinWidth = 54 };
             b.Click += (_, _) => { act(); Refresh(); };
             _toggles.Add((b, active));
             wrap.Children.Add(b);
@@ -144,10 +193,10 @@ public sealed class EffectsWindow : Window
         return wrap;
     }
 
-    private DockPanel SliderRow(string label, int min, int max, out Slider slider, out TextBlock value)
+    private DockPanel SliderRow(string label, int min, int max, out Slider slider, out TextBlock value, Action onChanged)
     {
         var row = new DockPanel { Margin = new Thickness(1, 1, 1, 3) };
-        var l = new TextBlock { Text = label, Width = 62, FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
+        var l = new TextBlock { Text = label, Width = 66, FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
         l.SetResourceReference(TextBlock.ForegroundProperty, "TextHi");
         DockPanel.SetDock(l, Dock.Left);
         var v = new TextBlock { Width = 28, FontSize = 10, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
@@ -157,8 +206,7 @@ public sealed class EffectsWindow : Window
         s.ValueChanged += (_, _) =>
         {
             v.Text = ((int)s.Value).ToString();
-            if (!_syncing && _opacity != null)
-                _host.SetParticleSettings((int)_qty!.Value, (int)_size!.Value, (int)_speed!.Value, (int)_opacity.Value);
+            onChanged();
         };
         row.Children.Add(l);
         row.Children.Add(v);

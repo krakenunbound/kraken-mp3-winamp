@@ -9,7 +9,7 @@ public sealed class PlaylistRow(QueueItem item) : INotifyPropertyChanged
 {
     public QueueItem Item { get; } = item;
 
-    private int _number;
+    private int _number, _queueBadge;
     private string _title = System.IO.Path.GetFileNameWithoutExtension(item.Path);
     private TimeSpan _duration;
     private bool _isCurrent, _failed;
@@ -24,6 +24,20 @@ public sealed class PlaylistRow(QueueItem item) : INotifyPropertyChanged
     public string DurationText => _duration > TimeSpan.Zero ? FormatTime(_duration) : "";
     public bool IsCurrent { get => _isCurrent; set => Set(ref _isCurrent, value); }
     public bool Failed { get => _failed; set => Set(ref _failed, value); }
+    public int QueueBadge
+    {
+        get => _queueBadge;
+        set
+        {
+            if (Set(ref _queueBadge, value))
+            {
+                OnPropertyChanged(nameof(QueueBadgeText));
+                OnPropertyChanged(nameof(HasQueueBadge));
+            }
+        }
+    }
+    public string QueueBadgeText => _queueBadge > 0 ? $"NEXT {_queueBadge}" : "";
+    public bool HasQueueBadge => _queueBadge > 0;
 
     public static string FormatTime(TimeSpan t) =>
         t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{(int)t.TotalMinutes}:{t.Seconds:00}";

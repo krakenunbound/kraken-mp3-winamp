@@ -44,6 +44,7 @@
                 <ListBox.ContextMenu>
                     <ContextMenu Opened="RowMenu_Opened">
                         <MenuItem Header="Play" FontWeight="Bold" Click="PlaySelected_Click"/>
+                        <MenuItem Header="Play Next (toggle)" InputGestureText="Q" Click="QueueNext_Click"/>
                         <MenuItem Header="Remove" InputGestureText="Del" Click="Rem_Click"/>
                         <MenuItem Header="Move to top" InputGestureText="Alt+Home" Click="MoveTop_Click"/>
                         <MenuItem Header="Move to bottom" InputGestureText="Alt+End" Click="MoveBottom_Click"/>
@@ -87,6 +88,21 @@
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Right" Text="{Binding DurationText}" FontSize="10"
                                        FontFamily="{StaticResource LcdFont}" Foreground="{DynamicResource TextMid}" Margin="6,0,0,0"/>
+                            <Border DockPanel.Dock="Right" Background="{DynamicResource BtnActiveBg}" BorderBrush="{DynamicResource Accent}"
+                                    BorderThickness="1" CornerRadius="2" Padding="4,0" Margin="6,0,0,0" VerticalAlignment="Center">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasQueueBadge}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding QueueBadgeText}" FontSize="8.5" FontWeight="Bold"
+                                           FontFamily="{StaticResource LcdFont}" Foreground="{DynamicResource Lcd}"/>
+                            </Border>
                             <TextBlock Text="{Binding Number, StringFormat={}{0}.}" FontSize="10" MinWidth="30" Foreground="{DynamicResource TextLo}"/>
                             <TextBlock Text="{Binding Title}" FontSize="11" TextTrimming="CharacterEllipsis">
                                 <TextBlock.Style>

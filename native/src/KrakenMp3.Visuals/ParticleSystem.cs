@@ -32,12 +32,16 @@ public sealed class ParticleSystem : IDisposable
     private readonly SKPaint _stroke = new() { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Round };
     private ParticleEffect _kind = ParticleEffect.Bubbles;
     private float _w = 500, _h = 600;
+    private float _energy;
+    private bool _solidMode;
 
     public ParticleTheme Theme { get; set; } = Themes.Kraken;
     public float Scale { get; set; } = 1f;
     /// <summary>Multiplies every particle's opacity (1 = v2 look; up to 3 makes
     /// the see-through effects close to solid).</summary>
     public float Opacity { get; set; } = 1f;
+    /// <summary>When true, bass energy gently boosts particle speed and glow.</summary>
+    public bool AudioReactive { get; set; } = true;
     /// <summary>5–100.</summary>
     public int Quantity { get; private set; } = 25;
     /// <summary>1–20.</summary>
@@ -97,13 +101,13 @@ public sealed class ParticleSystem : IDisposable
         {
             double a = _rng.NextDouble() * Math.PI * 2;
             float speed = (float)(_rng.NextDouble() * 200 + 80) * Scale;
-            float hue = Theme.HueBase + (float)_rng.NextDouble() * Theme.HueRange;
+            float hue = ((Theme.HueBase + (float)_rng.NextDouble() * Theme.HueRange) % 360f + 360f) % 360f;
             _burst.Add(new P
             {
                 X = _w / 2, Y = _h / 2,
                 Vx = (float)Math.Cos(a) * speed, Vy = (float)Math.Sin(a) * speed,
                 Size = ((float)_rng.NextDouble() * 5 + 2) * Scale,
-                Color = SKColor.FromHsl(hue % 360, 80, 60),
+                Color = SKColor.FromHsl(hue, 80, 60),
                 Life = 1, Decay = (float)_rng.NextDouble() * 0.015f + 0.01f,
             });
         }
@@ -194,34 +198,26 @@ public sealed class ParticleSystem : IDisposable
         }
     }
 
-    // Key-safe drawing: inside a layer, alpha is pushed up hard (a' = 10a − 1)
-    // so anything above ~10 % opacity becomes solid and faint halos drop out.
-    private static readonly SKPaint SolidLayer = new()
+    /// <summary>Like <see cref="Tick"/>, but every visible particle draws solid
+    /// directly without an offscreen full-canvas SaveLayer pass (20× faster on
+    /// CPU SkiaSharp, and clean for OBS chroma/luma-key capture).</summary>
+    public void TickSolid(SKCanvas c, float dt, double now, float audioEnergy = 0f)
     {
-        ColorFilter = SKColorFilter.CreateColorMatrix(
-        [
-            1, 0, 0, 0, 0,
-            0, 1, 0, 0, 0,
-            0, 0, 1, 0, 0,
-            0, 0, 0, 10, -1f,
-        ]),
-    };
-
-    /// <summary>Like <see cref="Tick"/>, but every particle comes out solid, for
-    /// chroma/luma-key backgrounds: a key removes see-through pixels together
-    /// with the background, so translucent particles would mostly vanish.</summary>
-    public void TickSolid(SKCanvas c, float dt, double now)
-    {
-        c.SaveLayer(SolidLayer);
-        Tick(c, dt, now);
-        c.Restore();
+        _solidMode = true;
+        try { Tick(c, dt, now, audioEnergy); }
+        finally { _solidMode = false; }
     }
 
     /// <summary>Advances and draws one frame. <paramref name="now"/> in seconds.</summary>
-    public void Tick(SKCanvas c, float dt, double now)
+    public void Tick(SKCanvas c, float dt, double now, float audioEnergy = 0f)
     {
         dt = Math.Clamp(dt, 0, 0.1f);
-        float f60 = dt * 60; // v2 per-frame steps
+        float targetE = AudioReactive ? Math.Clamp(audioEnergy, 0f, 1f) : 0f;
+        _energy += (targetE - _energy) * MathF.Min(1f, dt * (targetE > _energy ? 14f : 5f));
+
+        // Gently boost motion with the beat without breaking calm ambience.
+        float motionDt = dt * (1f + _energy * 1.15f);
+        float f60 = motionDt * 60;
         if (_kind != ParticleEffect.None)
         {
             for (int i = _effect.Count - 1; i >= 0; i--)
@@ -230,18 +226,18 @@ public sealed class ParticleSystem : IDisposable
                 switch (_kind)
                 {
                     case ParticleEffect.Bubbles: Bubble(c, p, i, (float)now, f60); break;
-                    case ParticleEffect.Rain: Rain(c, p, i, dt); break;
-                    case ParticleEffect.Stars: Star(c, p, i, dt, f60); break;
-                    case ParticleEffect.Embers: Ember(c, p, i, dt, (float)now, f60); break;
-                    case ParticleEffect.Dust: Dust(c, p, dt, (float)now); break;
-                    case ParticleEffect.Snow: Snow(c, p, i, dt, (float)now); break;
-                    case ParticleEffect.Fireflies: Firefly(c, p, dt); break;
+                    case ParticleEffect.Rain: Rain(c, p, i, motionDt); break;
+                    case ParticleEffect.Stars: Star(c, p, i, motionDt, f60); break;
+                    case ParticleEffect.Embers: Ember(c, p, i, motionDt, (float)now, f60); break;
+                    case ParticleEffect.Dust: Dust(c, p, motionDt, (float)now); break;
+                    case ParticleEffect.Snow: Snow(c, p, i, motionDt, (float)now); break;
+                    case ParticleEffect.Fireflies: Firefly(c, p, motionDt); break;
                 }
             }
             if (_kind == ParticleEffect.Stars)
             {
-                // Rare, occasional: 0.3 % per 60 fps frame, scaled by quantity.
-                double chance = 0.003 * (Quantity / 50.0) * f60;
+                // Rare, occasional: 0.3 % per 60 fps frame, scaled by quantity and slightly boosted on beats.
+                double chance = 0.003 * (Quantity / 50.0) * (1.0 + _energy * 2.2) * (dt * 60);
                 if (_rng.NextDouble() < chance) _effect.Add(Create(false));
             }
             else
@@ -249,7 +245,7 @@ public sealed class ParticleSystem : IDisposable
                 while (_effect.Count < Quantity) _effect.Add(Create(false));
             }
         }
-        Bursts(c, dt, f60);
+        Bursts(c, dt, dt * 60);
     }
 
     private void Bubble(SKCanvas c, P p, int i, float now, float f60)
@@ -257,15 +253,27 @@ public sealed class ParticleSystem : IDisposable
         p.Y -= p.Speed * 0.016f * f60;
         p.X += MathF.Sin(now * p.WobbleSpeed + p.WobbleOffset) * p.WobbleAmp * 0.016f * f60;
         var hi = Theme.BubbleHigh; var ac = Theme.Accent;
-        using var shader = SKShader.CreateTwoPointConicalGradient(
-            new SKPoint(p.X - p.Size * 0.3f, p.Y - p.Size * 0.3f), 0, new SKPoint(p.X, p.Y), p.Size,
-            [hi.WithAlpha(A(p.Opacity)), ac.WithAlpha(A(p.Opacity * 0.5f)), ac.WithAlpha(A(p.Opacity * 0.1f))],
-            [0, 0.5f, 1], SKShaderTileMode.Clamp);
-        _fill.Shader = shader;
-        c.DrawCircle(p.X, p.Y, p.Size, _fill);
-        _fill.Shader = null;
-        _fill.Color = SKColors.White.WithAlpha(A(p.Opacity * 0.7f));
-        c.DrawCircle(p.X - p.Size * 0.3f, p.Y - p.Size * 0.3f, p.Size * 0.3f, _fill);
+        if (_solidMode)
+        {
+            _fill.Color = ac;
+            c.DrawCircle(p.X, p.Y, p.Size, _fill);
+            _fill.Color = hi;
+            c.DrawCircle(p.X - p.Size * 0.25f, p.Y - p.Size * 0.25f, p.Size * 0.45f, _fill);
+            _fill.Color = SKColors.White;
+            c.DrawCircle(p.X - p.Size * 0.32f, p.Y - p.Size * 0.32f, p.Size * 0.22f, _fill);
+        }
+        else
+        {
+            using var shader = SKShader.CreateTwoPointConicalGradient(
+                new SKPoint(p.X - p.Size * 0.3f, p.Y - p.Size * 0.3f), 0, new SKPoint(p.X, p.Y), p.Size,
+                [hi.WithAlpha(A(p.Opacity)), ac.WithAlpha(A(p.Opacity * 0.5f)), ac.WithAlpha(A(p.Opacity * 0.1f))],
+                [0, 0.5f, 1], SKShaderTileMode.Clamp);
+            _fill.Shader = shader;
+            c.DrawCircle(p.X, p.Y, p.Size, _fill);
+            _fill.Shader = null;
+            _fill.Color = SKColors.White.WithAlpha(A(p.Opacity * 0.7f));
+            c.DrawCircle(p.X - p.Size * 0.3f, p.Y - p.Size * 0.3f, p.Size * 0.3f, _fill);
+        }
         if (p.Y + p.Size < -10 * Scale) _effect[i] = Create(false);
     }
 
@@ -303,12 +311,24 @@ public sealed class ParticleSystem : IDisposable
         p.Life -= p.Decay * f60;
         if (p.Life <= 0 || p.Y < -20 * Scale) { _effect[i] = Create(false); return; }
         float flicker = 0.6f + MathF.Sin(now * 8 + p.WobbleOffset) * 0.2f + MathF.Sin(now * 13 + p.WobbleOffset * 2) * 0.2f;
-        _fill.Color = SKColor.FromHsl(p.Hue, 100, 50, A(p.Life * flicker * 0.15f));
-        c.DrawCircle(p.X, p.Y, p.Size * 3, _fill);
-        _fill.Color = SKColor.FromHsl(p.Hue + 10, 100, 60, A(p.Life * flicker * 0.4f));
-        c.DrawCircle(p.X, p.Y, p.Size * 1.5f, _fill);
-        _fill.Color = SKColor.FromHsl(p.Hue + 30, 100, 85, A(p.Life * flicker));
-        c.DrawCircle(p.X, p.Y, p.Size * 0.6f, _fill);
+        byte aOuter = A(p.Life * flicker * 0.15f);
+        if (aOuter > 0)
+        {
+            _fill.Color = SKColor.FromHsl(p.Hue, 100, 50, aOuter);
+            c.DrawCircle(p.X, p.Y, p.Size * 3, _fill);
+        }
+        byte aMid = A(p.Life * flicker * 0.4f);
+        if (aMid > 0)
+        {
+            _fill.Color = SKColor.FromHsl(p.Hue + 10, 100, 60, aMid);
+            c.DrawCircle(p.X, p.Y, p.Size * 1.5f, _fill);
+        }
+        byte aCore = A(p.Life * flicker);
+        if (aCore > 0)
+        {
+            _fill.Color = SKColor.FromHsl(p.Hue + 30, 100, 85, aCore);
+            c.DrawCircle(p.X, p.Y, p.Size * 0.6f, _fill);
+        }
     }
 
     private void Dust(SKCanvas c, P p, float dt, float now)
@@ -368,12 +388,12 @@ public sealed class ParticleSystem : IDisposable
         p.GlowIntensity += ((p.GlowOn ? 1 : 0) - p.GlowIntensity) * dt * 3;
         if (p.GlowIntensity < 0.02f) return;
         float g = p.GlowIntensity;
-        _fill.Color = new SKColor(180, 255, 80, A(g * 0.1f));
-        c.DrawCircle(p.X, p.Y, p.Size * 5, _fill);
-        _fill.Color = new SKColor(200, 255, 120, A(g * 0.3f));
-        c.DrawCircle(p.X, p.Y, p.Size * 2.5f, _fill);
-        _fill.Color = new SKColor(255, 255, 180, A(g * 0.9f));
-        c.DrawCircle(p.X, p.Y, p.Size, _fill);
+        byte aOuter = A(g * 0.1f);
+        if (aOuter > 0) { _fill.Color = new SKColor(180, 255, 80, aOuter); c.DrawCircle(p.X, p.Y, p.Size * 5, _fill); }
+        byte aMid = A(g * 0.3f);
+        if (aMid > 0) { _fill.Color = new SKColor(200, 255, 120, aMid); c.DrawCircle(p.X, p.Y, p.Size * 2.5f, _fill); }
+        byte aCore = A(g * 0.9f);
+        if (aCore > 0) { _fill.Color = new SKColor(255, 255, 180, aCore); c.DrawCircle(p.X, p.Y, p.Size, _fill); }
     }
 
     private void Bursts(SKCanvas c, float dt, float f60)
@@ -392,7 +412,12 @@ public sealed class ParticleSystem : IDisposable
         }
     }
 
-    private byte A(float a) => (byte)Math.Clamp(a * Opacity * 255, 0, 255);
+    private byte A(float a)
+    {
+        float v = a * (1f + _energy * 0.45f) * Opacity;
+        if (_solidMode) return v >= 0.16f ? (byte)255 : (byte)0;
+        return (byte)Math.Clamp(v * 255f, 0f, 255f);
+    }
 
     public void Dispose()
     {

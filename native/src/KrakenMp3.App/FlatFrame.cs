@@ -15,7 +15,8 @@ public static class FlatFrame
     public static void Apply(Window w) => WindowChrome.SetWindowChrome(w, new WindowChrome
     {
         CaptionHeight = 0,
-        ResizeBorderThickness = new Thickness(5),
+        // Generous 8 px grab zones on sides and bottom; 5 px on top so titlebar buttons stay easy to click.
+        ResizeBorderThickness = new Thickness(8, 5, 8, 8),
         GlassFrameThickness = new Thickness(0),
         CornerRadius = new CornerRadius(0),
         UseAeroCaptionButtons = false,

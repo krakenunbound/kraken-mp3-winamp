@@ -122,12 +122,15 @@ public partial class PlaylistWindow : Window
         {
             case Key.Delete: RemoveSelected(); break;
             case Key.Enter: PlaySelected(); break;
+            case Key.Q when !ctrl && !alt: QueueSelected(); break;
+            case Key.F when ctrl: _host.ShowJumpDialog(); break;
             case Key.Up when alt: MoveSelected(i => i[0] - 1); break;
             case Key.Down when alt: MoveSelected(i => i[^1] + 2); break;
             case Key.Home when alt: MoveSelected(_ => 0); break;
             case Key.End when alt: MoveSelected(_ => _model.Rows.Count); break;
             case Key.S when ctrl: SavePlaylist(); break;
             case Key.J when ctrl: ScrollToCurrent(); break;
+            case Key.J when !ctrl && !alt: _host.ShowJumpDialog(); break;
             default:
                 _host.HandleKey(e, inList: true);
                 return;
@@ -308,6 +311,7 @@ public partial class PlaylistWindow : Window
             Reselect(_model.Rows.Where(r => !selected.Contains(r)).ToList());
         })),
         null!,
+        ("Jump to file… (J)", (Action)(() => _host.ShowJumpDialog())),
         ("Jump to playing (Ctrl+J)", (Action)ScrollToCurrent));
 
     private void Misc_Click(object sender, RoutedEventArgs e) => ShowMenu(MiscButton,
@@ -320,6 +324,7 @@ public partial class PlaylistWindow : Window
         ("Reverse order", (Action)(() => { _model.Reverse(); _host.ScheduleSave(); })),
         ("Randomise order", (Action)(() => { _model.Randomize(); _host.ScheduleSave(); })),
         null!,
+        ("Clear Play Next queue", (Action)(() => _model.Queue.ClearUpNext())),
         ("Save playlist… (Ctrl+S)", (Action)SavePlaylist),
         ("Load playlist (replace)…", (Action)LoadPlaylistReplace));
 
@@ -369,6 +374,14 @@ public partial class PlaylistWindow : Window
         ShowFileItem.IsEnabled = List.SelectedItems.Count == 1;
 
     private void PlaySelected_Click(object sender, RoutedEventArgs e) => PlaySelected();
+    private void QueueNext_Click(object sender, RoutedEventArgs e) => QueueSelected();
+
+    private void QueueSelected()
+    {
+        var idx = SelectedIndices();
+        if (idx.Count == 1) _model.Queue.ToggleEnqueue(idx[0]);
+        else if (idx.Count > 1) _model.Queue.EnqueueNext(idx);
+    }
     private void MoveTop_Click(object sender, RoutedEventArgs e) => MoveSelected(_ => 0);
     private void MoveBottom_Click(object sender, RoutedEventArgs e) => MoveSelected(_ => _model.Rows.Count);
 

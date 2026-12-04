@@ -31,7 +31,7 @@
         <SolidColorBrush x:Key="EqTrack" Color="#101C2A"/>
         <FontFamily x:Key="LcdFont">Consolas, Courier New</FontFamily>
 
-        <!-- Flat bevelled button; Tag="active" lights it like v2's .active -->
+        <!-- Tactile bevelled hardware button; Tag="active" lights it with an accent rim -->
         <Style TargetType="Button">
             <Setter Property="Background" Value="{DynamicResource BtnBg}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextMid}"/>
@@ -47,20 +47,26 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="B" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="2">
+                            <Grid>
+                                <!-- Subtle hardware top-edge highlight -->
+                                <Border x:Name="Hi" Height="1" VerticalAlignment="Top" Background="#24FFFFFF" IsHitTestVisible="False"/>
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="B" Property="Background" Value="{DynamicResource BtnHover}"/>
+                                <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource AccentBright}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="B" Property="Background" Value="{DynamicResource BevelDark}"/>
+                                <Setter TargetName="Hi" Property="Visibility" Value="Collapsed"/>
                             </Trigger>
                             <Trigger Property="Tag" Value="active">
                                 <Setter TargetName="B" Property="Background" Value="{DynamicResource BtnActiveBg}"/>
-                                <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource AccentBright}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource Lcd}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -81,22 +87,23 @@
             <Setter Property="Foreground" Value="{DynamicResource TextHi}"/>
         </Style>
 
-        <!-- Thin LCD slider -->
+        <!-- Recessed LCD slider with hardware fader thumb -->
         <Style x:Key="LcdSlider" TargetType="Slider">
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="IsMoveToPointEnabled" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
-                        <Grid Height="12" Background="Transparent">
-                            <Border Height="4" VerticalAlignment="Center" Background="{DynamicResource PanelBgDark}"
-                                    BorderBrush="{DynamicResource BevelDark}" BorderThickness="1"/>
+                        <Grid Height="13" Background="Transparent">
+                            <Border Height="5" VerticalAlignment="Center" Background="{DynamicResource PanelBgDark}"
+                                    BorderBrush="{DynamicResource BevelLight}" BorderThickness="1" CornerRadius="2"/>
                             <Track x:Name="PART_Track">
                                 <Track.DecreaseRepeatButton>
                                     <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
-                                                <Border Height="4" VerticalAlignment="Center" Background="{DynamicResource Accent}"/>
+                                                <Border Height="3" Margin="1,0,0,0" VerticalAlignment="Center" CornerRadius="1"
+                                                        Background="{DynamicResource Accent}"/>
                                             </ControlTemplate>
                                         </RepeatButton.Template>
                                     </RepeatButton>
@@ -109,11 +116,19 @@
                                     </RepeatButton>
                                 </Track.IncreaseRepeatButton>
                                 <Track.Thumb>
-                                    <Thumb Focusable="False">
+                                    <Thumb Focusable="False" Cursor="Hand">
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
-                                                <Border Width="8" Height="10" Background="{DynamicResource AccentBright}"
-                                                        BorderBrush="{DynamicResource BevelDark}" BorderThickness="1"/>
+                                                <Border x:Name="Th" Width="10" Height="11" CornerRadius="2"
+                                                        Background="{DynamicResource Accent}"
+                                                        BorderBrush="{DynamicResource BevelDark}" BorderThickness="1">
+                                                    <Border Width="2" Height="5" Background="{DynamicResource Lcd}" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Th" Property="Background" Value="{DynamicResource AccentBright}"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
                                             </ControlTemplate>
                                         </Thumb.Template>
                                     </Thumb>

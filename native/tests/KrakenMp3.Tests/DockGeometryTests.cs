@@ -73,4 +73,35 @@ public class DockGeometryTests
         var s = DockGeometry.SnapResize(pl, after, [below], Screen, 10);
         Assert.Equal(pl with { Bottom = 720 }, s);
     }
+
+    [Fact]
+    public void Below_chain_finds_stacked_panels_underneath_only()
+    {
+        var main = R(100, 100, 440, 136);
+        var eq = R(100, 236, 440, 178);
+        var pl = R(100, 414, 440, 300);
+        var viz = R(100, 714, 440, 180);
+        var side = R(540, 236, 300, 178);
+        var belowEq = DockGeometry.BelowChain([main, eq, pl, viz, side], 1);
+        Assert.Equal([2, 3], belowEq);
+        Assert.DoesNotContain(0, belowEq);
+        Assert.DoesNotContain(4, belowEq);
+    }
+
+    [Fact]
+    public void Group_move_snaps_full_stack_bounds_to_work_area()
+    {
+        // Main at top, stacked panels extend 500 px below it; dragging near bottom of screen snaps the stack's bottom.
+        var main = R(100, 534, 440, 136);
+        var groupBounds = R(100, 534, 440, 500);         // bottom at 1034, 6 px above Screen.Bottom (1040)
+        var s = DockGeometry.SnapGroupMove(main, groupBounds, [], Screen, 10);
+        Assert.Equal(main.Offset(0, 6), s);
+    }
+
+    [Fact]
+    public void Two_pixel_dpi_rounding_gap_still_counts_as_touching()
+    {
+        Assert.True(DockGeometry.Touching(R(0, 0, 100, 100), R(0, 102, 100, 50)));
+        Assert.False(DockGeometry.Touching(R(0, 0, 100, 100), R(0, 103, 100, 50)));
+    }
 }

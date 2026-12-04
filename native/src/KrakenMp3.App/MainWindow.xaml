@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:skia="clr-namespace:SkiaSharp.Views.WPF;assembly=SkiaSharp.Views.WPF"
+        xmlns:local="clr-namespace:KrakenMp3.App"
         Title="Kraken MP3" Width="440" SizeToContent="Height"
         WindowStyle="None" ResizeMode="CanMinimize" AllowDrop="True"
         Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource BevelLight}" BorderThickness="1"
@@ -10,11 +11,13 @@
         <ContextMenu x:Name="MainMenu" Opened="MainMenu_Opened">
             <MenuItem Header="Open files…" InputGestureText="Ctrl+O" Click="Open_Click"/>
             <MenuItem Header="Add folder…" InputGestureText="Ctrl+Shift+O" Click="AddFolder_Click"/>
+            <MenuItem Header="Jump to file…" InputGestureText="J" Click="Jump_Click"/>
             <Separator/>
             <MenuItem x:Name="PlaylistItem" Header="Playlist" InputGestureText="P" IsCheckable="True" Click="PlToggle_Click"/>
             <MenuItem x:Name="EqMenu" Header="Equalizer">
                 <MenuItem x:Name="EqWindowItem" Header="Show window" InputGestureText="E" IsCheckable="True" Click="EqToggle_Click"/>
                 <MenuItem x:Name="EqEnabledItem" Header="Enabled" IsCheckable="True" Click="EqEnabled_Click"/>
+                <MenuItem x:Name="EqAutoItem" Header="Auto EQ (live)" IsCheckable="True" Click="EqAuto_Click"/>
                 <Separator/>
             </MenuItem>
             <MenuItem Header="Visualizer">
@@ -25,7 +28,11 @@
                 <MenuItem x:Name="VizFpsMenu" Header="Frame rate"/>
             </MenuItem>
             <MenuItem x:Name="FxItem" Header="Effects &amp; themes" InputGestureText="~" IsCheckable="True" Click="FxToggle_Click"/>
+            <MenuItem x:Name="ShadeItem" Header="Windowshade mini-bar" InputGestureText="Ctrl+W" IsCheckable="True" Click="ShadeToggle_Click"/>
             <MenuItem x:Name="OnTopItem" Header="Always on top" IsCheckable="True" Click="OnTop_Click"/>
+            <Separator/>
+            <MenuItem x:Name="DockLockItem" Header="Lock docked stack" InputGestureText="L" IsCheckable="True" Click="DockLock_Click"/>
+            <MenuItem Header="Re-dock all panels" InputGestureText="Ctrl+D" Click="RedockAll_Click"/>
             <Separator/>
             <MenuItem Header="Exit" Click="Close_Click"/>
         </ContextMenu>
@@ -34,6 +41,22 @@
     <StackPanel>
         <!-- Title bar -->
         <Grid x:Name="TitleBar" Height="18" Background="{DynamicResource TitleBg}" MouseLeftButtonDown="TitleBar_MouseDown">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0">
+                <Button x:Name="LockButton" Style="{StaticResource TitleButton}" Margin="0,0,2,0"
+                        ToolTip="Lock docked panels together (L) — Shift+drag to detach" Click="DockLock_Click">
+                    <Grid Width="9" Height="10">
+                        <Path x:Name="LockClosedIcon" Data="M2,4.5 V3 A2.5,2.5 0 0 1 7,3 V4.5 H8.5 V9.5 H0.5 V4.5 Z M3.2,4.5 H5.8 V3 A1.3,1.3 0 0 0 3.2,3 Z"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Stretch="Uniform"/>
+                        <Path x:Name="LockOpenIcon" Data="M2,4.5 V3 A2.5,2.5 0 0 1 7,2.2 L5.9,2.8 A1.3,1.3 0 0 0 3.2,3 V4.5 H8.5 V9.5 H0.5 V4.5 Z"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Stretch="Uniform" Visibility="Collapsed"/>
+                    </Grid>
+                </Button>
+                <Button x:Name="RedockButton" Style="{StaticResource TitleButton}" Margin="0"
+                        ToolTip="Re-dock all panels into stack (Ctrl+D)" Click="RedockAll_Click">
+                    <Path Data="M1,1 H9 V3.2 H1 Z M1,4.2 H9 V6.4 H1 Z M1,7.4 H9 V9.6 H1 Z" Width="9" Height="9" Stretch="Uniform"
+                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                </Button>
+            </StackPanel>
             <TextBlock Text="✦ KRAKEN MP3 ✦" HorizontalAlignment="Center" VerticalAlignment="Center"
                        FontSize="9" FontWeight="Bold" Foreground="{DynamicResource TextMid}"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0">
@@ -41,69 +64,127 @@
                 <Button x:Name="PlToggle" Style="{StaticResource TitleButton}" Content="PL" ToolTip="Playlist (P)" Click="PlToggle_Click"/>
                 <Button x:Name="VizToggle" Style="{StaticResource TitleButton}" Content="VIZ" ToolTip="Visualizer (V)" Click="VizShow_Click"/>
                 <Button x:Name="OnTopButton" Style="{StaticResource TitleButton}" Content="▲" ToolTip="Always on top" Click="OnTop_Click"/>
+                <Button x:Name="ShadeButton" Style="{StaticResource TitleButton}" Content="▬" ToolTip="Windowshade mini-bar (Ctrl+W or double-click title bar)" Click="ShadeToggle_Click"/>
                 <Button Style="{StaticResource TitleButton}" Content="─" ToolTip="Minimize" Click="Minimize_Click"/>
                 <Button Style="{StaticResource TitleButton}" Content="×" ToolTip="Close" Click="Close_Click"/>
             </StackPanel>
         </Grid>
 
+        <!-- Compact Windowshade mini-bar (shown when collapsed) -->
+        <Border x:Name="ShadeBar" Visibility="Collapsed" Background="{DynamicResource LcdBg}" BorderBrush="{DynamicResource BevelDark}" BorderThickness="0,1,0,0" Padding="4,2">
+            <DockPanel Height="22">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <Button ToolTip="Previous (Ctrl+←)" Click="Prev_Click" Width="22" Padding="2,1"><Path Data="M0,0 H2 V10 H0 Z M10,0 V10 L2.5,5 Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="8" Height="8" Stretch="Uniform"/></Button>
+                    <Button ToolTip="Play/Pause (Space)" Click="Play_Click" Width="24" Padding="2,1">
+                        <Grid>
+                            <Path x:Name="ShadePlayIcon" Data="M0,0 L9,5 L0,10 Z" Width="8" Height="8" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            <Path x:Name="ShadePauseIcon" Data="M0,0 H3 V10 H0 Z M6,0 H9 V10 H6 Z" Width="8" Height="8" Stretch="Uniform" Visibility="Collapsed" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </Grid>
+                    </Button>
+                    <Button ToolTip="Stop" Click="Stop_Click" Width="22" Padding="2,1"><Path Data="M0,0 H9 V9 H0 Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="7" Height="8" Stretch="Uniform"/></Button>
+                    <Button ToolTip="Next (Ctrl+→)" Click="Next_Click" Width="22" Padding="2,1"><Path Data="M0,0 L7.5,5 L0,10 Z M8,0 H10 V10 H8 Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="8" Height="8" Stretch="Uniform"/></Button>
+                </StackPanel>
+                <TextBlock x:Name="ShadeVolText" DockPanel.Dock="Right" Text="80%" FontFamily="{StaticResource LcdFont}" FontSize="10"
+                           Foreground="{DynamicResource TextMid}" VerticalAlignment="Center" Margin="6,0,4,0" ToolTip="Scroll wheel adjusts volume"/>
+                <TextBlock x:Name="ShadeClockText" DockPanel.Dock="Right" Text="0:00" FontFamily="{StaticResource LcdFont}" FontSize="11" FontWeight="Bold"
+                           Foreground="{DynamicResource Lcd}" VerticalAlignment="Center" Margin="6,0,4,0" Cursor="Hand"
+                           ToolTip="Toggle remaining time" MouseLeftButtonDown="Clock_MouseDown"/>
+                <TextBlock x:Name="ShadeTitleText" Text="Kraken MP3" FontFamily="{StaticResource LcdFont}" FontSize="11"
+                           Foreground="{DynamicResource Lcd}" VerticalAlignment="Center" Margin="8,0,4,0" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Full Player Body (hidden in Windowshade mode) -->
+        <StackPanel x:Name="FullBody">
         <!-- LCD -->
         <Border Background="{DynamicResource LcdBg}" BorderBrush="{DynamicResource BevelDark}" BorderThickness="0,1">
-            <Grid Margin="8,6" MinHeight="58">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="88"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="124"/>
-                </Grid.ColumnDefinitions>
+            <Grid>
+                <!-- Faint retro LCD scanline texture -->
+                <Rectangle IsHitTestVisible="False" Opacity="0.16">
+                    <Rectangle.Fill>
+                        <DrawingBrush TileMode="Tile" Viewport="0,0,4,3" ViewportUnits="Absolute">
+                            <DrawingBrush.Drawing>
+                                <GeometryDrawing Brush="#FF000000">
+                                    <GeometryDrawing.Geometry>
+                                        <RectangleGeometry Rect="0,0,4,1"/>
+                                    </GeometryDrawing.Geometry>
+                                </GeometryDrawing>
+                            </DrawingBrush.Drawing>
+                        </DrawingBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
 
-                <StackPanel Grid.Column="0" HorizontalAlignment="Center">
-                    <Border BorderBrush="{DynamicResource BevelDark}" BorderThickness="1" Background="#020A0E" Width="74" Height="16">
-                        <skia:SKElement x:Name="MiniViz" Width="72" Height="14"/>
+                <Grid Margin="6,6" MinHeight="58">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="52"/>
+                        <ColumnDefinition Width="82"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="120"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Mini clickable album art preview -->
+                    <Border x:Name="MiniArtBox" Grid.Column="0" Width="46" Height="46" VerticalAlignment="Center" HorizontalAlignment="Left"
+                            Background="{DynamicResource PanelBgDark}" BorderBrush="{DynamicResource BevelLight}" BorderThickness="1" CornerRadius="3"
+                            Cursor="Hand" ToolTip="Click to show or focus Visualizer (V)" MouseLeftButtonDown="MiniArt_MouseDown">
+                        <Grid ClipToBounds="True">
+                            <TextBlock x:Name="MiniArtPlaceholder" Text="✦" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource Accent}" Opacity="0.65"/>
+                            <Image x:Name="MiniArtImage" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Grid>
                     </Border>
-                    <TextBlock x:Name="ClockText" Text="0:00" FontFamily="{StaticResource LcdFont}" FontSize="26" FontWeight="Black"
-                               Foreground="{DynamicResource Lcd}" HorizontalAlignment="Center" Margin="0,2,0,0"
-                               Cursor="Hand" ToolTip="Toggle remaining time" MouseLeftButtonDown="Clock_MouseDown">
-                        <TextBlock.Effect>
-                            <DropShadowEffect x:Name="ClockGlow" Color="#3CE0F8" BlurRadius="12" ShadowDepth="0" Opacity="0.55"/>
-                        </TextBlock.Effect>
-                    </TextBlock>
-                </StackPanel>
 
-                <StackPanel Grid.Column="1" Margin="6,0" VerticalAlignment="Center">
-                    <Canvas x:Name="TickerHost" Height="16" ClipToBounds="True" SizeChanged="TickerHost_SizeChanged">
-                        <TextBlock x:Name="TickerText" FontFamily="{StaticResource LcdFont}" FontSize="12"
-                                   Foreground="{DynamicResource Lcd}" Text="Kraken MP3 · drop music here"/>
-                    </Canvas>
-                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                        <TextBlock x:Name="BitrateText" Text="---" FontFamily="{StaticResource LcdFont}" FontSize="11" Foreground="{DynamicResource Lcd}"/>
-                        <TextBlock Text="kbps" FontSize="8" Foreground="{DynamicResource LcdDim}" Margin="2,2,8,0"/>
-                        <TextBlock x:Name="RateText" Text="--" FontFamily="{StaticResource LcdFont}" FontSize="11" Foreground="{DynamicResource Lcd}"/>
-                        <TextBlock Text="kHz" FontSize="8" Foreground="{DynamicResource LcdDim}" Margin="2,2,8,0"/>
-                        <TextBlock x:Name="MonoText" Text="mono" FontSize="9" Foreground="{DynamicResource LcdDim}" Margin="0,1,4,0"/>
-                        <TextBlock x:Name="StereoText" Text="stereo" FontSize="9" Foreground="{DynamicResource LcdDim}" Margin="0,1,0,0"/>
+                    <StackPanel Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Border BorderBrush="{DynamicResource BevelDark}" BorderThickness="1" Background="#020A0E" Width="74" Height="16">
+                            <skia:SKElement x:Name="MiniViz" Width="72" Height="14"/>
+                        </Border>
+                        <TextBlock x:Name="ClockText" Text="0:00" FontFamily="{StaticResource LcdFont}" FontSize="24" FontWeight="Black"
+                                   Foreground="{DynamicResource Lcd}" HorizontalAlignment="Center" Margin="0,2,0,0"
+                                   Cursor="Hand" ToolTip="Toggle remaining time" MouseLeftButtonDown="Clock_MouseDown">
+                            <TextBlock.Effect>
+                                <DropShadowEffect x:Name="ClockGlow" Color="#3CE0F8" BlurRadius="12" ShadowDepth="0" Opacity="0.55"/>
+                            </TextBlock.Effect>
+                        </TextBlock>
                     </StackPanel>
-                </StackPanel>
 
-                <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                    <DockPanel Margin="0,0,0,6">
-                        <TextBlock Text="VOL" FontSize="8" FontWeight="Bold" Foreground="{DynamicResource TextMid}" Width="22" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="VolText" DockPanel.Dock="Right" Text="80%" FontSize="9" Width="30" TextAlignment="Right"
-                                   Foreground="{DynamicResource Lcd}" VerticalAlignment="Center"/>
-                        <Slider x:Name="VolumeSlider" Style="{StaticResource LcdSlider}" Minimum="0" Maximum="100" Value="80"
-                                ToolTip="Volume (Up/Down, M to mute)"/>
-                    </DockPanel>
-                    <DockPanel>
-                        <TextBlock Text="BAL" FontSize="8" FontWeight="Bold" Foreground="{DynamicResource TextMid}" Width="22" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="BalText" DockPanel.Dock="Right" Text="C" FontSize="9" Width="30" TextAlignment="Right"
-                                   Foreground="{DynamicResource Lcd}" VerticalAlignment="Center"/>
-                        <Slider x:Name="BalanceSlider" Style="{StaticResource LcdSlider}" Minimum="-100" Maximum="100" Value="0"
-                                ToolTip="Balance (double-click to centre)"/>
-                    </DockPanel>
-                </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="6,0" VerticalAlignment="Center">
+                        <Canvas x:Name="TickerHost" Height="16" ClipToBounds="True" SizeChanged="TickerHost_SizeChanged">
+                            <TextBlock x:Name="TickerText" FontFamily="{StaticResource LcdFont}" FontSize="12"
+                                       Foreground="{DynamicResource Lcd}" Text="Kraken MP3 · drop music here"/>
+                        </Canvas>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <TextBlock x:Name="BitrateText" Text="---" FontFamily="{StaticResource LcdFont}" FontSize="11" Foreground="{DynamicResource Lcd}"/>
+                            <TextBlock Text="kbps" FontSize="8" Foreground="{DynamicResource LcdDim}" Margin="2,2,6,0"/>
+                            <TextBlock x:Name="RateText" Text="--" FontFamily="{StaticResource LcdFont}" FontSize="11" Foreground="{DynamicResource Lcd}"/>
+                            <TextBlock Text="kHz" FontSize="8" Foreground="{DynamicResource LcdDim}" Margin="2,2,6,0"/>
+                            <TextBlock x:Name="MonoText" Text="mono" FontSize="9" Foreground="{DynamicResource LcdDim}" Margin="0,1,4,0"/>
+                            <TextBlock x:Name="StereoText" Text="stereo" FontSize="9" Foreground="{DynamicResource LcdDim}" Margin="0,1,0,0"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="3" VerticalAlignment="Center">
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock Text="VOL" FontSize="8" FontWeight="Bold" Foreground="{DynamicResource TextMid}" Width="22" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="VolText" DockPanel.Dock="Right" Text="80%" FontSize="9" Width="30" TextAlignment="Right"
+                                       Foreground="{DynamicResource Lcd}" VerticalAlignment="Center"/>
+                            <Slider x:Name="VolumeSlider" Style="{StaticResource LcdSlider}" Minimum="0" Maximum="100" Value="80"
+                                    ToolTip="Volume (Up/Down, M to mute)"/>
+                        </DockPanel>
+                        <DockPanel>
+                            <TextBlock Text="BAL" FontSize="8" FontWeight="Bold" Foreground="{DynamicResource TextMid}" Width="22" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="BalText" DockPanel.Dock="Right" Text="C" FontSize="9" Width="30" TextAlignment="Right"
+                                       Foreground="{DynamicResource Lcd}" VerticalAlignment="Center"/>
+                            <Slider x:Name="BalanceSlider" Style="{StaticResource LcdSlider}" Minimum="-100" Maximum="100" Value="0"
+                                    ToolTip="Balance (double-click to centre)"/>
+                        </DockPanel>
+                    </StackPanel>
+                </Grid>
             </Grid>
         </Border>
 
-        <!-- Progress -->
-        <Slider x:Name="SeekSlider" Style="{StaticResource LcdSlider}" Margin="6,4,6,2" Minimum="0" Maximum="1"/>
+        <!-- Interactive Waveform Seekbar -->
+        <Border Background="{DynamicResource LcdBg}" BorderBrush="{DynamicResource BevelDark}" BorderThickness="1" Margin="6,4,6,3" Height="22">
+            <local:WaveformSeekBar x:Name="SeekBar"/>
+        </Border>
 
         <!-- Transport -->
         <DockPanel Margin="5,1,5,5">
@@ -121,12 +202,16 @@
                 <Button ToolTip="Next (Ctrl+→)" Click="Next_Click" Width="30"><Path Data="M0,0 L7.5,5 L0,10 Z M8,0 H10 V10 H8 Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="10" Height="10" Stretch="Uniform"/></Button>
                 <Button ToolTip="Open files (Ctrl+O)" Click="Open_Click" Width="30"><Path Data="M5,0 L10,6 H0 Z M0,7.5 H10 V10 H0 Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="10" Height="10" Stretch="Uniform"/></Button>
             </StackPanel>
-            <Button x:Name="FxButton" DockPanel.Dock="Right" Content="FX" ToolTip="Effects, visualizers and themes (~)" Click="FxToggle_Click" MinWidth="30"/>
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                <Button ToolTip="Jump to file (J)" Content="J" Click="Jump_Click" MinWidth="24"/>
+                <Button x:Name="FxButton" Content="FX" ToolTip="Effects, visualizers and themes (~)" Click="FxToggle_Click" MinWidth="30"/>
+            </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                 <Button x:Name="ShuffleButton" Content="SHUFFLE" ToolTip="Shuffle (S)" Click="Shuffle_Click"/>
                 <Button x:Name="RepeatButton" Content="REPEAT" ToolTip="Repeat (R)" Click="Repeat_Click" MinWidth="58"/>
             </StackPanel>
         </DockPanel>
+        </StackPanel>
 
     </StackPanel>
 </Window>

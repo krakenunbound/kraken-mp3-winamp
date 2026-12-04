@@ -1,5 +1,114 @@
 # Kraken MP3 — v3 changelog
 
+## 3.3.0 — 2026-12-03 — power-user features & multi-tone signature themes
+
+- **Jump-to-File (`J`, `Ctrl+F`, or `J` button):** classic Winamp instant
+  multi-word search popup over your playlist (matches title, artist, album, and
+  filename). Press `Enter` to play now or `Alt+Q` / `Ctrl+Enter` to queue as
+  Play Next.
+- **Play Next priority queue (`Q` or right-click in Playlist):** queue tracks
+  to play immediately after the current song (works even with Shuffle on!),
+  shown with a `NEXT` badge right in the playlist.
+- **Global Media Keys & Windows Media Overlay (SMTC):** keyboard/headset
+  Play/Pause, Next, Previous, and Stop keys now work globally from any app or
+  game, and the Windows volume flyout / lock screen displays the track title,
+  artist, album, and cover art.
+- **Windowshade Mini-Bar Mode (`Ctrl+W`, `▬` button, or double-click the title
+  bar):** collapses the player into a sleek single-row mini bar (clock, track
+  title, transport, scroll-wheel volume) and automatically reflows docked panels
+  underneath.
+- **Interactive Waveform Seekbar:** scans the current track in the background
+  and renders a mirrored waveform silhouette lit in your theme's accent up to
+  the playhead, with smooth drag-scrubbing and a floating hover timestamp badge.
+- **Optional Smooth Crossfade (Off / 2–6 s in Effects):** true equal-power
+  overlapping crossfade across any sample rates and audio formats.
+- **7 new multi-tone signature color themes:** **Classic 98** (Winamp steel
+  chassis, phosphor green LCD, green→gold→red spectrum), **Synthwave** (cyan→
+  violet→hot pink), **Biolume** (deep-sea aqua→cobalt), **Sunset** (rose→coral→
+  gold), **Cyber Acid** (lime→cyan), **Aurora** (emerald→cyan→violet), and
+  **Prism** (full 320° rainbow spectrum).
+
+## 3.2.1 — 2026-12-03 — live Auto EQ, full-width spectrum & silky frame pacing
+
+- **Live Auto EQ (`AUTO` button in the Equalizer + right-click menu):**
+  continuously listens to the live 10-band spectrum and gently glides the EQ
+  bands and live spline curve toward a warm, balanced tonal profile with
+  anti-clipping preamp compensation and a silence gate. Touching any slider or
+  picking a preset hands control straight back to you.
+- **Full-width edge-to-edge visualizers:** maps the musical frequency range
+  (~40 Hz to ~15 kHz, stopping before the MP3 16 kHz brickwall cutoff) across
+  100% of the canvas width with gentle perceptual treble tilt compensation so
+  Bars, Mirror, LED, Spectrum, and Waterfall fill all the way across instead of
+  cutting off on the right.
+- **Smooth, tear-free visualizer performance:**
+  - Replaced the expensive full-canvas CPU `SaveLayer` ColorMatrix pass in
+    key-background particle mode (Black / Green / Magenta / Transparent) with
+    direct solid particle drawing (~20× faster).
+  - Fixed a 0.5 ms VSync frame-jitter skip bug in both the Visualizer and the
+    docked Particle Overlay that caused random dropped frames on 60 Hz displays.
+  - Switched album art glow to fast `SKMaskFilter.Outer` blur and scaled
+    Waterfall scroll speed cleanly with DPI.
+
+## 3.2.0 — 2026-12-03 — visual glow-up, DVD-style bouncing art & upgraded visualizers
+
+- **True DVD-logo bouncing album art:**
+  - Auto-scales cleanly to the visualizer size (plus an **Art Size %** slider
+    in Effects) and bumps the default Visualizer window height to 260 px so the
+    cover art always bounces freely in 2D right out of the box.
+  - Gentle spring-damped upright tilt (±14° max) that never flips upside down,
+    rotated-corner wall collision so edges never clip, soft wall-impact glow,
+    and celebratory **corner-hit spark bursts** when it nails a corner.
+  - New **Art Shape** options (Square, Rounded, Vinyl Disc), toggleable
+    **Beat Pulse**, and a themed **Kraken emblem** fallback for tracks without
+    embedded cover art.
+- **Easier window resizing:** widened border grab zones to 8 px on sides and
+  bottom (`FlatFrame`), plus a dedicated 20×20 bottom-right resize grip on the
+  Visualizer (works smoothly even in Transparent mode).
+- **Upgraded visualizers & beat-reactive particles:**
+  - Classic Winamp falling **Peak Caps** and fast **Glow** accents (both
+    toggleable in Effects) on Bars, Mirror, LED, and the main LCD mini-spectrum.
+  - Fixed **Circle** mode to use mirrored log-frequency scaling across the whole
+    ring.
+  - Two new modes: **Orbital** (bioluminescent frequency rings & orbiting motes)
+    and **Phosphor** (retro CRT oscilloscope with glowing persistence trails).
+  - Toggleable **Beat Reactive** particles so ambient effects gently surge and
+    glow with bass hits.
+- **Tactile hardware polish & Adaptive Album-Art theme:**
+  - Live interactive **EQ frequency curve** above the 10 sliders (drag directly
+    across the curve to sculpt bands).
+  - Recessed LCD scanline texture, hardware-bevelled buttons/faders, and a
+    clickable **mini album art thumbnail** in the main player LCD.
+  - **✦ Album Art (Adaptive)** theme extracts vibrant dominant colours from each
+    song's cover art and tints the entire player, visualizer, EQ curve, and
+    particles automatically.
+
+## 3.1.0 — 2026-12-03 — rock-solid docking
+
+- **Stack Lock (`L` or padlock button in title bar, on by default):** dragging
+  any docked panel moves the whole stack together in a single frame
+  (`DeferWindowPos`). Hold `Shift` while dragging to peel a panel off, or unlock
+  the stack for classic free-drag (with 12 DIP breakaway resistance so small
+  accidental title-bar nudges no longer detach panels).
+- **One-click Re-dock (`Ctrl+D` or stack button in title bar):** snaps all open
+  panels back into a flush vertical stack under the player; the button glows
+  whenever a panel is currently detached.
+- **Automatic stack reflow:** showing or hiding EQ, Playlist, or Visualizer
+  automatically closes gaps and keeps the remaining docked panels flush;
+  resizing a panel's bottom border shifts docked panels below it in lockstep.
+- **DPI-safe alignment & Z-order sync:** startup aligns docked stack panels in
+  exact physical pixels (no 1–2 px DPI drift), dragging snaps the full stack's
+  bounds to the screen work area, Always-on-Top and window activation keep an
+  unowned docked Visualizer on the same layer, and Effects window placement is
+  now saved reliably.
+
+## 3.0.3 — 2026-11-10
+
+- The playlist never holds the same file twice. Adding a folder, files or an
+  M3U that is already (partly) in the list adds only the songs that are not;
+  opening an already-listed song from Explorer plays its existing entry.
+- A saved playlist that already has repeats is cleaned up on the next start
+  (the track you were on is kept).
+
 ## 3.0.2 — 2026-11-10
 
 - Particle **Opacity** slider (10–300 %) in Effects & Visualizers.
